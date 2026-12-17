@@ -1,0 +1,13 @@
+{
+    "track_total_hits": true,
+    "from": 0,
+    "size": 25,
+    "_source": {"includes": ["id", "ref"]},
+    "query": {"bool": {"filter": [
+        {"geo_bounding_box": {"locatie": {
+            "top_left": {"lat": 52.1, "lon": 4.3},
+            "bottom_right": {"lat": 51.8, "lon": 4.6}
+        }}}
+    ]}},
+    "sort": [{"id": "asc"}]
+}

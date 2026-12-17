@@ -1,0 +1,21 @@
+{
+    "track_total_hits": true,
+    "timeout": "5s",
+    "from": 0,
+    "size": 10,
+    "_source": {"includes": ["id", "naam"], "excludes": ["*_suggest", "*_slug"]},
+    "sort": {"id": "desc"},
+    "query": {
+        "bool": {
+            "must": [
+                {"match": {"rechtsvorm": "BV"}},
+                {"query_string": {
+                    "query": "naam:zon*",
+                    "fields": ["naam"],
+                    "default_operator": "and",
+                    "max_determinized_states": 2000
+                }}
+            ]
+        }
+    }
+}

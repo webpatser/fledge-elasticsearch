@@ -1,0 +1,216 @@
+{
+    "openkvk_v2_40": {
+        "mappings": {
+            "properties": {
+                "actief": {
+                    "type": "boolean",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword"
+                        }
+                    }
+                },
+                "slug": {
+                    "type": "keyword"
+                },
+                "vestiging": {
+                    "type": "double",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword"
+                        },
+                        "text": {
+                            "type": "text"
+                        }
+                    }
+                },
+                "vestiging_suggest": {
+                    "type": "completion",
+                    "max_input_length": 50,
+                    "analyzer": "standard",
+                    "preserve_separators": false,
+                    "contexts": [
+                        {
+                            "name": "actief",
+                            "type": "category",
+                            "path": "actief.keyword"
+                        }
+                    ]
+                },
+                "dossiernummer": {
+                    "type": "double",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword"
+                        },
+                        "text": {
+                            "type": "text"
+                        }
+                    }
+                },
+                "dossiernummer_suggest": {
+                    "type": "completion",
+                    "max_input_length": 50,
+                    "analyzer": "standard",
+                    "preserve_separators": false,
+                    "contexts": [
+                        {
+                            "name": "actief",
+                            "type": "category",
+                            "path": "actief.keyword"
+                        }
+                    ]
+                },
+                "subdossiernummer": {
+                    "type": "short",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword"
+                        },
+                        "text": {
+                            "type": "text"
+                        }
+                    }
+                },
+                "btw": {
+                    "type": "keyword"
+                },
+                "swift": {
+                    "type": "keyword"
+                },
+                "lei": {
+                    "type": "keyword"
+                },
+                "lei_suggest": {
+                    "type": "completion",
+                    "max_input_length": 50,
+                    "analyzer": "standard",
+                    "preserve_separators": false,
+                    "contexts": [
+                        {
+                            "name": "actief",
+                            "type": "category",
+                            "path": "actief.keyword"
+                        }
+                    ]
+                },
+                "rsin": {
+                    "type": "double",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword"
+                        },
+                        "text": {
+                            "type": "text"
+                        }
+                    }
+                },
+                "rsin_suggest": {
+                    "type": "completion",
+                    "max_input_length": 50,
+                    "analyzer": "standard",
+                    "preserve_separators": false,
+                    "contexts": [
+                        {
+                            "name": "actief",
+                            "type": "category",
+                            "path": "actief.keyword"
+                        }
+                    ]
+                },
+                "handelsnaam": {
+                    "type": "text"
+                },
+                "handelsnaam_suggest": {
+                    "type": "completion",
+                    "max_input_length": 50,
+                    "analyzer": "standard",
+                    "preserve_separators": false,
+                    "contexts": [
+                        {
+                            "name": "actief",
+                            "type": "category",
+                            "path": "actief.keyword"
+                        }
+                    ]
+                },
+                "type": {
+                    "type": "keyword"
+                },
+                "subtype": {
+                    "type": "keyword"
+                },
+                "omschrijving": {
+                    "type": "text"
+                },
+                "werknemers": {
+                    "type": "integer"
+                },
+                "sbi": {
+                    "type": "keyword"
+                },
+                "website": {
+                    "type": "text"
+                },
+                "straat": {
+                    "type": "text"
+                },
+                "huisnummer": {
+                    "type": "keyword"
+                },
+                "huisnummertoevoeging": {
+                    "type": "keyword"
+                },
+                "postcode": {
+                    "type": "text",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword",
+                            "ignore_above": 256
+                        }
+                    }
+                },
+                "plaats": {
+                    "type": "text",
+                    "fields": {
+                        "keyword": {
+                            "type": "keyword",
+                            "ignore_above": 256
+                        }
+                    }
+                },
+                "bestaandehandelsnaam": {
+                    "type": "text"
+                },
+                "statutairehandelsnaam": {
+                    "type": "text"
+                },
+                "naamsamenwerkingsverband": {
+                    "type": "text"
+                },
+                "vbo_id": {
+                    "type": "unsigned_long"
+                },
+                "pand_id": {
+                    "type": "unsigned_long"
+                },
+                "locatie": {
+                    "type": "geo_point"
+                },
+                "non_mailing_indicatie": {
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "date"
+                },
+                "updated_at": {
+                    "type": "date"
+                }
+            }
+        },
+        "settings": {
+            "number_of_shards": 3,
+            "number_of_replicas": 1
+        }
+    }
+}

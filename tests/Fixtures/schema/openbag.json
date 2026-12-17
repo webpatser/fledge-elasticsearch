@@ -1,0 +1,75 @@
+{
+    "openbag_v2_50": {
+        "mappings": {
+            "properties": {
+                "slug": {
+                    "type": "keyword"
+                },
+                "openbareruimte": {
+                    "type": "keyword"
+                },
+                "huisnummer": {
+                    "type": "keyword"
+                },
+                "huisletter": {
+                    "type": "keyword"
+                },
+                "huisnummertoevoeging": {
+                    "type": "keyword"
+                },
+                "postcode": {
+                    "type": "keyword"
+                },
+                "woonplaats": {
+                    "type": "keyword"
+                },
+                "gemeente": {
+                    "type": "keyword"
+                },
+                "provincie": {
+                    "type": "keyword"
+                },
+                "nevenadres": {
+                    "type": "keyword"
+                },
+                "verblijfsobjectgebruiksdoel": {
+                    "type": "keyword"
+                },
+                "verblijfsobjectstatus": {
+                    "type": "keyword"
+                },
+                "pandstatus": {
+                    "type": "keyword"
+                },
+                "object_type": {
+                    "type": "keyword"
+                },
+                "oppervlakteverblijfsobject": {
+                    "type": "integer"
+                },
+                "pandbouwjaar": {
+                    "type": "integer"
+                },
+                "x": {
+                    "type": "float"
+                },
+                "y": {
+                    "type": "float"
+                },
+                "object_id": {
+                    "type": "unsigned_long"
+                },
+                "pand_id": {
+                    "type": "unsigned_long"
+                },
+                "locatie": {
+                    "type": "geo_point"
+                }
+            }
+        },
+        "settings": {
+            "number_of_shards": 3,
+            "number_of_replicas": 1
+        }
+    }
+}

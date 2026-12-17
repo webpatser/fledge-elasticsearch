@@ -1,0 +1,134 @@
+{
+    "recall_v3_2025_1": {
+        "mappings": {
+            "properties": {
+                "kenteken": {
+                    "type": "keyword"
+                },
+                "kenteken_formatted": {
+                    "type": "keyword"
+                },
+                "terugroepacties": {
+                    "type": "nested",
+                    "properties": {
+                        "referentiecode_rdw": {
+                            "type": "keyword"
+                        },
+                        "code_status": {
+                            "type": "keyword"
+                        },
+                        "status": {
+                            "type": "text"
+                        },
+                        "publicatiedatum_rdw": {
+                            "type": "date"
+                        },
+                        "meldende_producent_distributeur": {
+                            "type": "keyword"
+                        },
+                        "referentiecode_producent": {
+                            "type": "keyword"
+                        },
+                        "omschrijving_defect": {
+                            "type": "text"
+                        },
+                        "categorie_defect": {
+                            "type": "keyword"
+                        },
+                        "materi_le_gevolgen": {
+                            "type": "text"
+                        },
+                        "beschrijving_van_het_herstel": {
+                            "type": "text"
+                        },
+                        "meer_informatie_op_internet": {
+                            "type": "text"
+                        },
+                        "meer_informatie_via_telefoonnummer": {
+                            "type": "keyword"
+                        },
+                        "opmerkingen_rdw": {
+                            "type": "text"
+                        },
+                        "datum_aankondiging_producent": {
+                            "type": "date"
+                        },
+                        "datum_melding_bij_rdw": {
+                            "type": "date"
+                        },
+                        "risicobeoordeling_rdw": {
+                            "type": "keyword"
+                        },
+                        "risicobeoordeling_rdw_label": {
+                            "type": "text"
+                        },
+                        "datum_informeren_eigenaar": {
+                            "type": "date"
+                        },
+                        "datum_eigenaren_ge_nformeerd": {
+                            "type": "date"
+                        },
+                        "totaal_aantal_voertuigen_terugroepactie": {
+                            "type": "integer"
+                        },
+                        "nationaal_opgegeven_aantal_voertuigen_terugroepactie": {
+                            "type": "integer"
+                        },
+                        "publicatiedatum_rdw_dt": {
+                            "type": "date"
+                        },
+                        "datum_aankondiging_producent_dt": {
+                            "type": "date"
+                        },
+                        "datum_melding_bij_rdw_dt": {
+                            "type": "date"
+                        },
+                        "datum_informeren_eigenaar_dt": {
+                            "type": "date"
+                        },
+                        "datum_eigenaren_ge_nformeerd_dt": {
+                            "type": "date"
+                        },
+                        "risicos": {
+                            "type": "nested",
+                            "properties": {
+                                "code_risico_gebied": {
+                                    "type": "keyword"
+                                },
+                                "risico_gebied": {
+                                    "type": "text"
+                                }
+                            }
+                        },
+                        "informeren": {
+                            "type": "nested",
+                            "properties": {
+                                "wijze_informeren_eigenaar_code": {
+                                    "type": "keyword"
+                                },
+                                "wijze_informeren_eigenaar": {
+                                    "type": "text"
+                                }
+                            }
+                        },
+                        "voertuigen": {
+                            "type": "nested",
+                            "properties": {
+                                "merk": {
+                                    "type": "keyword"
+                                },
+                                "handelsbenaming": {
+                                    "type": "keyword"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "settings": {
+            "number_of_shards": 2,
+            "number_of_replicas": 1
+        }
+    }
+}

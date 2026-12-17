@@ -1,0 +1,9 @@
+{
+    "_source": ["id", "naam"],
+    "suggest": {
+        "naam": {
+            "prefix": "zon",
+            "completion": {"field": "naam_suggest", "size": 5, "contexts": {"actief": ["true"]}}
+        }
+    }
+}

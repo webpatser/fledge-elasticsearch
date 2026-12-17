@@ -1,0 +1,8 @@
+{
+    "size": 5,
+    "timeout": "2s",
+    "track_total_hits": false,
+    "_source": ["kvknummer", "naam"],
+    "query": {"match_none": {}},
+    "sort": [{"_score": "desc"}, {"kvknummer": "asc"}]
+}

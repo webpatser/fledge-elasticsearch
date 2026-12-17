@@ -1,0 +1,9 @@
+<?php
+
+namespace FiberIo;
+
+/**
+ * Analysis-only stand-in for the ext-fiberio function FiberIo::active() calls, so PHPStan resolves it on hosts
+ * without the extension. Never loaded at runtime.
+ */
+function enabled(): bool {}

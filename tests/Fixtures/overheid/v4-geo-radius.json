@@ -1,0 +1,18 @@
+{
+    "track_total_hits": true,
+    "from": 0,
+    "size": 25,
+    "_source": {"includes": ["id", "ref"]},
+    "query": {"bool": {"filter": [
+        {"geo_distance": {"distance": "15000m", "locatie": {"lat": 51.9244, "lon": 4.4777}}}
+    ]}},
+    "sort": [
+        {"_geo_distance": {
+            "locatie": {"lat": 51.9244, "lon": 4.4777},
+            "order": "asc",
+            "unit": "m",
+            "distance_type": "arc"
+        }},
+        {"id": "asc"}
+    ]
+}

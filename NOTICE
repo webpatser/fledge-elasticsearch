@@ -1,0 +1,5 @@
+Fledge Elasticsearch
+
+Parts of this package are ported from pdphilip/laravel-elasticsearch
+(https://github.com/pdphilip/laravel-elasticsearch), MIT License,
+Copyright (c) 2022 Peter David Philip.

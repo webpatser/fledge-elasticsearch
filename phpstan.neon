@@ -1,0 +1,13 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 8
+
+    stubFiles:
+        - stubs/fiberio.stub
+
+    paths:
+        - src
+        # Uses DynamicIndex, so the trait is analysed too.
+        - tests/Unit/Eloquent/Fixtures/MonthlyEvent.php

@@ -1,0 +1,46 @@
+{
+    "size": 5,
+    "timeout": "2s",
+    "track_total_hits": false,
+    "_source": ["kvknummer", "naam"],
+    "query": {
+        "bool": {
+            "must": [
+                {"bool": {
+                    "should": [
+                        {"constant_score": {"filter": {"prefix": {"naam.kern": "bak"}}, "boost": 8.0, "_name": "prefix"}},
+                        {"constant_score": {
+                            "filter": {"match": {"naam.kern": {"query": "bakkeri", "fuzziness": "AUTO", "prefix_length": 1}}},
+                            "boost": 1.0,
+                            "_name": "fuzzy"
+                        }},
+                        {"dis_max": {"queries": [
+                            {"match_phrase": {"naam.prefix": {"query": "bakkerij zon", "slop": 2}}},
+                            {"multi_match": {"query": "bakkerij zon", "fields": ["naam.kern", "plaats"], "type": "phrase"}},
+                            {"multi_match": {"query": "zon", "fields": ["naam.prefix"], "operator": "and", "zero_terms_query": "all"}}
+                        ]}}
+                    ],
+                    "minimum_should_match": 1
+                }}
+            ],
+            "filter": [
+                {"bool": {
+                    "should": [
+                        {"match": {"naam.kern": {"query": "bakkeri", "fuzziness": "AUTO", "prefix_length": 1}}},
+                        {"term": {"kvknummer": "99999999"}}
+                    ],
+                    "minimum_should_match": 1
+                }}
+            ],
+            "should": [
+                {"rank_feature": {"field": "omvang", "sigmoid": {"pivot": 20, "exponent": 0.6}, "boost": 2.0}}
+            ],
+            "must_not": [
+                {"term": {"actief": false}}
+            ]
+        }
+    },
+    "sort": [{"_score": "desc"}, {"kvknummer": "asc"}],
+    "collapse": {"field": "kvknummer"},
+    "highlight": {"number_of_fragments": 0, "fields": {"naam.prefix": {}}}
+}

@@ -1,0 +1,25 @@
+{
+    "track_total_hits": true,
+    "timeout": "5s",
+    "from": 0,
+    "size": 10,
+    "_source": {"includes": ["id", "naam", "plaats", "kvknummer"], "excludes": ["*_suggest", "*_slug"]},
+    "sort": {"kvknummer": "asc"},
+    "query": {
+        "bool": {
+            "must": [
+                {"exists": {"field": "omvang"}},
+                {"match": {"provincie": "Zuid-Holland"}},
+                {"query_string": {
+                    "query": "bakkerij*",
+                    "fields": ["naam", "plaats"],
+                    "default_operator": "and",
+                    "max_determinized_states": 2000
+                }}
+            ],
+            "filter": [
+                {"geo_distance": {"distance": "20000m", "locatie": {"lat": 51.9244, "lon": 4.4777}}}
+            ]
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+    "track_total_hits": true,
+    "from": 0,
+    "size": 2,
+    "_source": {"includes": ["id", "ref"]},
+    "query": {"bool": {"filter": [{"exists": {"field": "locatie"}}]}},
+    "sort": [
+        {"_geo_distance": {
+            "locatie": {"lat": 52.3676, "lon": 4.9041},
+            "order": "asc",
+            "unit": "m",
+            "distance_type": "arc"
+        }},
+        {"id": "asc"}
+    ]
+}

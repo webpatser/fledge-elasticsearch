@@ -1,0 +1,63 @@
+{
+    "name": "webpatser/fledge-elasticsearch",
+    "description": "Fiber-async Elasticsearch client, Laravel database driver and Eloquent integration for Fledge.",
+    "keywords": ["laravel", "fledge", "elasticsearch", "eloquent"],
+    "homepage": "https://github.com/webpatser/fledge-elasticsearch",
+    "license": "MIT",
+    "support": {
+        "issues": "https://github.com/webpatser/fledge-elasticsearch/issues",
+        "source": "https://github.com/webpatser/fledge-elasticsearch"
+    },
+    "authors": [
+        {
+            "name": "Christoph Kempen",
+            "email": "christoph@downsized.nl"
+        }
+    ],
+    "require": {
+        "php": "^8.6",
+        "webpatser/fledge-fiber": "^13.48",
+        "webpatser/fledge-framework": "^13.48",
+        "webpatser/fledge-loop": "^0.1"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.0",
+        "orchestra/testbench": "^11.0",
+        "pestphp/pest": "^5.0",
+        "pestphp/pest-plugin-laravel": "^5.0"
+    },
+    "suggest": {
+        "ext-fiberio": "Hooked fiber I/O for file-backed bulk bodies and exports"
+    },
+    "autoload": {
+        "psr-4": {
+            "Fledge\\Elasticsearch\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Fledge\\Elasticsearch\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Fledge\\Elasticsearch\\Laravel\\ElasticsearchServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "scripts": {
+        "test": "@php vendor/bin/pest",
+        "lint": "@php vendor/bin/pint --test",
+        "analyse": "@php vendor/bin/phpstan analyse --no-progress --memory-limit=1G"
+    }
+}

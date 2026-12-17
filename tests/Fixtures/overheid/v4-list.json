@@ -1,0 +1,23 @@
+{
+    "track_total_hits": true,
+    "from": 0,
+    "size": 25,
+    "_source": {"includes": ["id", "ref", "naam", "rechtsvorm", "provincie"]},
+    "sort": [{"_score": "desc"}, {"id": "asc"}],
+    "query": {
+        "bool": {
+            "filter": [
+                {"term": {"actief": true}},
+                {"terms": {"rechtsvorm": ["BV", "NV"]}}
+            ],
+            "must": [
+                {"multi_match": {
+                    "query": "bakkerij zon",
+                    "fields": ["naam", "plaats"],
+                    "type": "cross_fields",
+                    "operator": "and"
+                }}
+            ]
+        }
+    }
+}

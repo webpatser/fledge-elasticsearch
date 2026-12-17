@@ -1,0 +1,4 @@
+{
+    "query": {"bool": {"must": {"match": {"id": "2"}}}},
+    "_source": {"excludes": ["*_suggest", "*_slug"]}
+}

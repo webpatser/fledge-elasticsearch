@@ -1,0 +1,8 @@
+{
+    "track_total_hits": true,
+    "from": 0,
+    "size": 25,
+    "_source": {"includes": ["id", "ref"]},
+    "sort": [{"id": "asc"}],
+    "query": {"match_all": {}}
+}
