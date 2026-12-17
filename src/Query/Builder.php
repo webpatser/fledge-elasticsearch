@@ -30,6 +30,10 @@ use Illuminate\Support\Collection;
  * Writes refresh the index unless withoutRefresh() or withRefresh() say
  * otherwise; update() and delete() run `_update_by_query` and
  * `_delete_by_query`, with an id when one is given.
+ *
+ * Vector and hybrid search: knn() adds top-level `knn`, semantic() a
+ * `semantic` where, hybrid() and rerank() a `retriever` (the wheres then move
+ * into it), minScore() `min_score`.
  */
 final class Builder extends BaseBuilder
 {
@@ -95,6 +99,30 @@ final class Builder extends BaseBuilder
      */
     public array $fieldMap = [];
 
+    /**
+     * Top-level kNN searches, one per knn() call.
+     *
+     * @var list<Knn>
+     */
+    public array $knn = [];
+
+    /**
+     * The retrievers of hybrid(); a search with them sends `retriever`.
+     */
+    public ?Retrievers $retrievers = null;
+
+    /**
+     * The text_similarity_reranker of rerank().
+     *
+     * @var array{field: string, text: string, inferenceId: string, rankWindowSize: int|null, minScore: float|null}|null
+     */
+    public ?array $rerank = null;
+
+    /**
+     * `min_score` of the search.
+     */
+    public ?float $minScore = null;
+
     public function __construct(ConnectionInterface $connection, ?Grammar $grammar = null, ?BaseProcessor $processor = null)
     {
         parent::__construct($connection, $grammar, $processor);
@@ -153,6 +181,85 @@ final class Builder extends BaseBuilder
     public function whereRaw($sql, $bindings = [], $boolean = 'and'): static
     {
         $this->wheres[] = ['type' => 'raw', 'sql' => $sql, 'boolean' => $boolean];
+
+        return $this;
+    }
+
+    /**
+     * A `semantic` query on a semantic_text field, combined with the other
+     * wheres like any where.
+     */
+    public function semantic(string $column, string $text, string $boolean = 'and'): static
+    {
+        $this->wheres[] = ['type' => 'Semantic', 'column' => $column, 'value' => $text, 'boolean' => $boolean];
+
+        return $this;
+    }
+
+    public function orSemantic(string $column, string $text): static
+    {
+        return $this->semantic($column, $text, 'or');
+    }
+
+    // Vector and hybrid search
+
+    /**
+     * A top-level kNN search on $field (each call adds one). $filter gets a
+     * fresh builder whose wheres become the kNN `filter`. Without a vector,
+     * $inferenceId embeds $text at search time (`query_vector_builder`).
+     *
+     * @param  list<float|int>|null  $vector
+     * @param  (\Closure(Builder): mixed)|null  $filter
+     */
+    public function knn(
+        string $field,
+        ?array $vector = null,
+        int $k = 10,
+        ?int $candidates = null,
+        ?float $similarity = null,
+        ?\Closure $filter = null,
+        ?float $boost = null,
+        ?string $inferenceId = null,
+        ?string $text = null,
+    ): static {
+        $this->knn[] = Knn::make($this, $field, $vector, $k, $candidates, $similarity, $filter, $boost, $inferenceId, $text);
+
+        return $this;
+    }
+
+    /**
+     * Search with retrievers: $callback gets a Retrievers to add standard()
+     * and knn() retrievers to and pick rrf() (the default) or linear().
+     * The builder's own wheres then filter every retriever.
+     *
+     * @param  \Closure(Retrievers): mixed  $callback
+     */
+    public function hybrid(\Closure $callback): static
+    {
+        $retrievers = new Retrievers($this);
+        $callback($retrievers);
+        $this->retrievers = $retrievers;
+
+        return $this;
+    }
+
+    /**
+     * Rerank the results (of hybrid(), else of the wheres and knn()) with
+     * a text_similarity_reranker on $field against $text.
+     */
+    public function rerank(string $field, string $text, string $inferenceId, ?int $rankWindowSize = null, ?float $minScore = null): static
+    {
+        $this->rerank = ['field' => $field, 'text' => $text, 'inferenceId' => $inferenceId, 'rankWindowSize' => $rankWindowSize, 'minScore' => $minScore];
+
+        return $this;
+    }
+
+    /**
+     * Drop hits scoring below $score (`min_score`).
+     */
+    public function minScore(float $score): static
+    {
+        $this->minScore = $score;
 
         return $this;
     }

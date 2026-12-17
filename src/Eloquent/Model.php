@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Fledge\Elasticsearch\Eloquent;
 
+use Fledge\Elasticsearch\Esql\Builder as EsqlBuilder;
 use Fledge\Elasticsearch\Laravel\Connection;
 use Fledge\Elasticsearch\Query\Builder as QueryBuilder;
 use Fledge\Elasticsearch\Schema\Blueprint;
@@ -113,6 +114,26 @@ abstract class Model extends BaseModel
     final public static function hasMappingDefinition(): bool
     {
         return new \ReflectionMethod(static::class, 'mappingDefinition')->getDeclaringClass()->getName() !== self::class;
+    }
+
+    /**
+     * A fluent ES|QL query on this model's index (prefix and DynamicIndex
+     * read suffix included), reading `_id` metadata so get() hydrates models
+     * while the rows still carry `_id`.
+     */
+    public static function esql(): EsqlBuilder
+    {
+        $model = new static; // @phpstan-ignore new.static (Eloquent's own static constructors do the same)
+        $connection = $model->getConnection();
+
+        if (! $connection instanceof Connection) {
+            throw new \LogicException(sprintf('%s::esql() needs an Elasticsearch connection.', static::class));
+        }
+
+        $query = $model->newModelQuery()->getQuery();
+        $index = $query instanceof QueryBuilder ? $query->getFrom() : $model->baseIndexName();
+
+        return new EsqlBuilder($connection->getClient(), $model)->from($index)->withMetadata('_id');
     }
 
     public function getDefaultLimit(): int

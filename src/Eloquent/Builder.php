@@ -15,7 +15,8 @@ use Illuminate\Support\Collection;
  * the rows Query\Builder returns (sized by the model's `$defaultLimit`,
  * which the model hands to Query\Builder); where, order, limit and the write options
  * (withoutRefresh(), withOpType(), withSuffix(), searchAfter(), ...) forward
- * to Query\Builder.
+ * to Query\Builder, as do the vector and hybrid search methods (knn(),
+ * semantic(), hybrid(), rerank(), minScore()).
  *
  * @template TModel of Model
  *

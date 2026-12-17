@@ -83,7 +83,7 @@ try {
 }
 ```
 
-Available endpoints: `search`, `msearch`, `count`, `get`, `mget`, `index`, `create`, `update`, `delete`, `bulk`, `deleteByQuery`, `updateByQuery`, `scroll`, `clearScroll`, `openPointInTime`, `closePointInTime`, `fieldCaps`, `exists`, plus the `indices()` (including data streams, `close`, `open` and `rollover`), `ilm()`, `tasks()`, `ingest()`, `enrich()` and `cluster()` namespaces. Anything else goes through `request()`:
+Available endpoints: `search`, `msearch`, `count`, `get`, `mget`, `index`, `create`, `update`, `delete`, `bulk`, `deleteByQuery`, `updateByQuery`, `scroll`, `clearScroll`, `openPointInTime`, `closePointInTime`, `fieldCaps`, `exists`, plus the `indices()` (including data streams, `close`, `open` and `rollover`), `ilm()`, `tasks()`, `ingest()`, `enrich()` and `cluster()` namespaces, and the newer `esql()`, `inference()` and `asyncSearch()` namespaces plus `reindex()` (see below). Anything else goes through `request()`:
 
 ```php
 use Fledge\Elasticsearch\Client\HttpMethod;
@@ -153,7 +153,7 @@ Product::where('name', 'fish')->toDsl();                  // the search params g
 
 Supported where clauses: `where` (`=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `like`, `not like`), `whereIn`, `whereNotIn`, `whereBetween`, `whereNull`, `whereNotNull`, `whereNot`, `wherePrefix`, `whereRaw` (a DSL array) and nested closures, each with its `or` variant. Text fields resolve to their `.keyword` subfield from the index mapping for exact matches and sorts, unless `bypass_map_validation` is on. Keys are the documents' `_id`; hit metadata (`_index`, `_score`, `sort`, `highlight`) is on `$model->getMeta()`.
 
-Not supported: relations, soft deletes, cursor pagination, aggregation, geo, nested and highlight builders. Use `rawSearch()` or `rawDsl()` for those.
+Not supported: relations, soft deletes, cursor pagination, geo, nested and highlight builders, and aggregations on the DSL builder. Use `rawSearch()` or `rawDsl()` for those, or ES|QL `stats()` for aggregations (see [ES|QL](#esql)).
 
 ### Dynamic indices
 
@@ -199,6 +199,190 @@ Schema::createIfNotExists('products', function (Blueprint $index): void {
 Schema::dropIfExists('products');
 Schema::on('other')->hasTable('products');
 ```
+
+Vector and ranking fields:
+
+```php
+Schema::create('posts', function (Blueprint $index): void {
+    $index->text('title');
+    $index->denseVector('embedding', dims: 1024, similarity: 'cosine');   // also index:, elementType:, indexOptions: ['type' => 'hnsw', 'm' => 16]
+    $index->semanticText('body_semantic', inferenceId: 'e5');             // also searchInferenceId:, chunkingSettings:
+    $index->sparseVector('tokens');
+    $index->rankFeature('pagerank');                                      // positiveScoreImpact: false for "lower is better"
+    $index->rankFeatures('topics');
+});
+```
+
+Null options are left out of the mapping, so the Elasticsearch defaults apply. An unknown `similarity` or `elementType` throws `InvalidArgumentException`.
+
+## Vector and hybrid search
+
+`knn()`, `semantic()`, `hybrid()` and `rerank()` live on the query builder and reach Eloquent through `Model::query()`:
+
+```php
+// kNN with a vector you computed yourself
+Post::query()->knn('embedding', $vector, k: 10, candidates: 100)->get();
+
+// kNN with a filter; the closure's wheres become the kNN filter
+Post::query()
+    ->knn('embedding', $vector, k: 10, filter: fn ($q) => $q->where('status', 'live'))
+    ->get();
+
+// let Elasticsearch embed the text at search time
+Post::query()->knn('embedding', k: 10, inferenceId: 'e5', text: 'cheap flights to Lisbon')->get();
+
+// semantic query on a semantic_text field, combined with the other wheres
+Post::where('status', 'live')->semantic('body_semantic', 'cheap flights to Lisbon')->get();
+Post::query()->semantic('body_semantic', 'lisbon')->orSemantic('body_semantic', 'porto')->get();
+```
+
+`hybrid()` searches with retrievers and fuses them with reciprocal rank fusion (`rrf()`, the default with more than one retriever) or `linear()`:
+
+```php
+use Fledge\Elasticsearch\Query\Retrievers;
+
+Post::where('status', 'live')   // outer wheres filter every retriever
+    ->hybrid(fn (Retrievers $r) => $r
+        ->standard(fn ($q) => $q->where('title', 'like', 'lisbon'))
+        ->knn('embedding', $vector, k: 10)
+        ->rrf(rankWindowSize: 100)
+    )
+    ->rerank('body', 'cheap flights', inferenceId: 'my-reranker')   // text_similarity_reranker over the fused hits
+    ->minScore(0.2)
+    ->get();
+
+// weighted score fusion instead of rrf: weights by retriever position
+$r->linear(weights: [2, 1], normalizer: 'minmax');   // none, minmax or l2_norm
+```
+
+The `rrf` and `linear` retrievers and `rerank()` need an Enterprise or trial license; on Basic Elasticsearch answers 403 "license non-compliant". The `rank_window_size` defaults to `max(from + size, 10)`. `rerank()` also works without `hybrid()`, over the wheres and `knn()`. Sorting a query that has a hybrid fusion throws, because the fusion decides the order. `toDsl()` shows the compiled `knn` or `retriever` body.
+
+## ES|QL
+
+`$client->esql()` runs ES|QL. Values go as named params and are never written into the query string:
+
+```php
+$result = $client->esql()->query(
+    'FROM posts | WHERE status == ?status | LIMIT 10',
+    ['status' => 'live'],
+);
+
+$result->columns();      // ['title' => 'text', 'status' => 'keyword', ...]
+$result->rows();         // Collection of associative arrays, also for columnar: true
+$result->first();
+$result->pluck('title');
+count($result);
+```
+
+A list is sent as positional `?` params. Options go in the third argument (`columnar`, `locale`, `filter`, `profile`, `time_zone`, `include_ccs_metadata`, `include_execution_metadata`, `settings`, `tables`, `allow_partial_results`, plus `drop_null_columns`); a non-JSON `format` is rejected because the result is read as JSON. Without an explicit `limit()` ES|QL returns at most 1000 rows. `queryAsync()` returns a `Future`.
+
+### Fluent builder
+
+`Model::esql()` (or `$client->esql()->from('posts')` without a model) builds the query with Laravel-style calls. Each call appends a pipe command in call order:
+
+```php
+$rows = Post::esql()
+    ->where('status', 'live')
+    ->lookupJoin('authors', on: 'author_id')
+    ->stats('count = COUNT(*)', by: 'category')
+    ->sortDesc('count')
+    ->limit(20)
+    ->get();                     // Collection of rows
+
+Post::esql()->where('status', 'live')->toEsql();    // "FROM posts METADATA _id\n| WHERE status == ?p0" (one command per line)
+Post::esql()->where('status', 'live')->getBindings();   // ['p0' => 'live']
+```
+
+Available calls: `from`, `withMetadata`, `withOptions`, `where` (operators `=`, `==`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `like`, `not like`, `rlike`, `not rlike`, nested closures), `orWhere`, `whereIn`, `whereNotIn`, `whereNull`, `whereNotNull`, `whereBetween`, `whereNotBetween`, `whereRaw`, `keep`, `drop`, `eval`, `rename`, `stats(by:)`, `sort`, `sortDesc`, `orderBy`, `limit(by:)`, `take`, `dedup`, `lookupJoin(on:)`, `fork`, `fuse`, `raw`. Read with `get()`, `getAsync()`, `first()`, `pluck()`, `count()`, `result()` (the raw `EsqlResult`) or `async()`.
+
+- Values in `where`, `whereIn`, `whereBetween` and the bindings of `whereRaw()` and `raw()` always go out as `?pN` params. Column and index names are validated and quoted; `eval()` and `stats()` expressions are code, so bind values through `where()` or `raw()`, never by concatenation.
+- `Model::esql()` reads `METADATA _id` by default and returns hydrated models while the rows still carry `_id`; after a `stats()` or `keep()` that drops it you get plain rows. Without a model `get()` always returns rows.
+- `dedup('slug')` compiles to `LIMIT 1 BY slug`, a preview feature in Elasticsearch 9.4 and 9.5. `sort()` first to choose which row survives.
+- `fuse()` needs `fork()` branches, each with its own `limit()`, and the `_id`, `_index` and `_score` metadata:
+
+```php
+Post::esql()
+    ->withMetadata('_index', '_score')
+    ->fork(
+        fn ($q) => $q->where('title', 'like', '*lisbon*')->sortDesc('_score')->limit(50),
+        fn ($q) => $q->where('status', 'live')->sortDesc('published_at')->limit(50),
+    )
+    ->fuse()                    // rrf; fuse('linear', normalizer: 'minmax', weights: ['fork1' => 2.0]) is the alternative
+    ->limit(10)
+    ->get();
+```
+
+### Async queries
+
+```php
+$query = $client->esql()->submit('FROM logs-* | STATS count = COUNT(*) BY host', options: ['keep_on_completion' => true]);
+$result = $query->wait(pollInterval: 0.5, timeout: 60);   // EsqlResult; sleeps on fibers between polls
+
+$query->get();      // poll once
+$query->stop();     // stop and return what was found so far
+$query->delete();
+
+Post::esql()->stats('count = COUNT(*)')->async()->wait();   // from the builder
+```
+
+`wait()` throws `WaitTimeoutException` when the timeout passes first. The low-level calls are `getAsyncQuery()`, `stopAsyncQuery()` and `deleteAsyncQuery()`; the submit twin is `submitAsync()`. The builder keeps its own `->async()`. `wait()` rejects a `pollInterval` of zero or less and long-polls the server between checks; a cancelled task or query throws `TaskFailedException`.
+
+## Inference
+
+`$client->inference()` manages inference endpoints and reads the common task types as Collections:
+
+```php
+$inference = $client->inference();
+
+$inference->put(
+    'e5',
+    task: 'text_embedding',
+    service: 'elasticsearch',
+    settings: ['model_id' => '.multilingual-e5-small', 'num_allocations' => 1, 'num_threads' => 1],
+);
+
+$inference->embed('e5', ['first text', 'second']);            // Collection of float vectors
+$inference->sparseEmbed('elser', 'surfboard');                // Collection of token => weight maps
+$inference->completion('chat', 'Say hi');                     // string, or a Collection for a list of inputs
+$inference->rerank('my-reranker', 'cheap flights', $docs, topN: 3);   // Collection of ['index', 'score', 'text'], best first
+
+$inference->infer('e5', 'text', task: 'text_embedding');      // the raw Response
+$inference->get('e5');                                        // get() lists every endpoint, get(task: 'rerank') one task type
+$inference->update('e5', ['service_settings' => ['num_allocations' => 2]]);
+$inference->delete('e5', force: true);
+```
+
+`put()` also takes `taskSettings:`, `chunkingSettings:` and `params:`. Every method has an `*Async()` twin returning a `Future`.
+
+## Async search and reindex
+
+```php
+$handle = $client->asyncSearch()->submit('posts', ['query' => ['match' => ['title' => 'lisbon']]], [
+    'wait_for_completion_timeout' => '1s',
+    'keep_on_completion' => true,
+]);
+
+$handle->isRunning();
+$response = $handle->wait(pollInterval: 0.5, timeout: 30);   // polls until done, then returns the final Response
+$handle->cancel();                                           // deletes the stored search
+
+$client->asyncSearch()->get($handle->id);      // also status(), delete()
+```
+
+`$handle->id` is null when the search finished within the submit and was not kept. `submitAsync()` and the other `*Async()` twins return a `Future`.
+
+`reindex(['body' => [...]])` is the plain elasticsearch-php style call and returns a `Response`. `reindexTask()` (and `reindexTaskAsync()`) is the fluent helper: it runs as a background task (`wait_for_completion=false`) and polls the tasks API:
+
+```php
+$task = $client->reindexTask(from: 'posts_v1', to: 'posts_v2', body: ['conflicts' => 'proceed'], params: ['slices' => 'auto']);
+
+$task->id;            // "node:123"
+$task->status();      // GET /_tasks/{id}
+$task->cancel();
+$task->wait(pollInterval: 1.0, timeout: 600);   // the completed task Response
+```
+
+`wait()` throws `WaitTimeoutException` when the timeout passes and `TaskFailedException` when the task ended with an error or with failures. Both live in `Fledge\Elasticsearch\Client\Exceptions`.
 
 ## Testing
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `esql()` namespace: `query()` with named or positional params (never interpolated), `submit()`, `getAsyncQuery()`, `stopAsyncQuery()`, `deleteAsyncQuery()` and `from()`, each with an `*Async()` twin. Options include `include_execution_metadata`, `settings`, `tables` and `allow_partial_results`; a non-JSON `format` is rejected. Without `limit()` ES|QL returns at most 1000 rows. `EsqlResult` maps responses (row or columnar) to associative rows. `EsqlAsyncQuery::wait()` polls on fibers.
+- Fluent ES|QL builder, `Model::esql()` and `esql()->from()`: `where` family, `keep`, `drop`, `eval`, `rename`, `stats(by:)`, `sort`, `limit(by:)`, `dedup` (compiles to `LIMIT 1 BY`, preview in 9.4 and 9.5), `lookupJoin`, `fork`, `fuse`, `raw`, `toEsql()` and `get()`, `first()`, `pluck()`, `count()`, `async()`. Values always go as `?pN` params; `Model::esql()` hydrates models while rows carry `_id`.
+- Vector and hybrid search on the query builder and Eloquent: `knn()`, `semantic()`, `orSemantic()`, `hybrid()` with `Retrievers` (`standard`, `knn`, `rrf`, `linear`), `rerank()` (`text_similarity_reranker`) and `minScore()`.
+- Schema: `denseVector()`, `semanticText()`, `sparseVector()`, `rankFeature()` and `rankFeatures()` on `Blueprint`.
+- `inference()` namespace: `put`, `get`, `update`, `delete`, `infer`, plus `embed`, `sparseEmbed`, `completion` and `rerank` returning Collections, each with an `*Async()` twin.
+- `asyncSearch()` namespace (`submit`, `get`, `status`, `delete`) with `AsyncSearchHandle::wait()`, `reindex(array $params)` in the elasticsearch-php style, and `reindexTask(from:, to:)` (plus `reindexTaskAsync()`) returning a `PendingTask` with `wait()`, `status()` and `cancel()`.
+- A shared poller behind every `wait()`: it rejects a `pollInterval` of zero or less, long-polls async search and ES|QL, and a cancelled task throws `TaskFailedException`.
+- `WaitTimeoutException` and `TaskFailedException`.
+- `embed()` handles byte and bit embedding endpoints.
+- `toEsql()` puts each command on its own line. Hybrid and `rerank()` default `rank_window_size` to `max(from + size, 10)`; the `rrf` and `linear` retrievers need an Enterprise or trial license (Basic answers 403).
+
+### Changed
+
+- README: the aggregation entry of the not-supported list now covers the DSL builder only; ES|QL `stats()` covers aggregations.
+
 ## v0.1.1 - 2026-12-17
 
 ### Added

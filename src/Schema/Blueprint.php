@@ -19,6 +19,10 @@ final class Blueprint
         'RUNTIME' => 'runtime',
     ];
 
+    public const array VECTOR_SIMILARITIES = ['l2_norm', 'dot_product', 'cosine', 'max_inner_product'];
+
+    public const array VECTOR_ELEMENT_TYPES = ['float', 'byte', 'bit', 'bfloat16'];
+
     /** @var list<PropertyDefinition> */
     private array $columns = [];
 
@@ -278,6 +282,78 @@ final class Blueprint
     public function nested(string $name, array $parameters = []): PropertyDefinition
     {
         return $this->addColumn('nested', $name, $parameters);
+    }
+
+    /**
+     * A `dense_vector` field. Null options are left out of the mapping, so the
+     * Elasticsearch defaults apply.
+     *
+     * @param  array<string, mixed>|null  $indexOptions  e.g. `['type' => 'hnsw', 'm' => 16]`
+     *
+     * @throws \InvalidArgumentException for an unknown similarity or element type
+     */
+    public function denseVector(string $name, ?int $dims = null, ?string $similarity = null, bool $index = true, ?string $elementType = null, ?array $indexOptions = null): PropertyDefinition
+    {
+        if ($similarity !== null && ! in_array($similarity, self::VECTOR_SIMILARITIES, true)) {
+            throw new \InvalidArgumentException("$similarity is an invalid similarity, valid options are: ".implode(', ', self::VECTOR_SIMILARITIES));
+        }
+
+        if ($elementType !== null && ! in_array($elementType, self::VECTOR_ELEMENT_TYPES, true)) {
+            throw new \InvalidArgumentException("$elementType is an invalid element type, valid options are: ".implode(', ', self::VECTOR_ELEMENT_TYPES));
+        }
+
+        return $this->addColumn('dense_vector', $name, array_filter([
+            'dims' => $dims,
+            'similarity' => $similarity,
+            'index' => $index,
+            'element_type' => $elementType,
+            'index_options' => $indexOptions,
+        ], static fn (mixed $value): bool => $value !== null));
+    }
+
+    /**
+     * A `semantic_text` field, embedded by an inference endpoint at index time.
+     *
+     * @param  array<string, mixed>|null  $chunkingSettings
+     */
+    public function semanticText(string $name, ?string $inferenceId = null, ?string $searchInferenceId = null, ?array $chunkingSettings = null): PropertyDefinition
+    {
+        return $this->addColumn('semantic_text', $name, array_filter([
+            'inference_id' => $inferenceId,
+            'search_inference_id' => $searchInferenceId,
+            'chunking_settings' => $chunkingSettings,
+        ], static fn (mixed $value): bool => $value !== null));
+    }
+
+    public function sparseVector(string $name): PropertyDefinition
+    {
+        return $this->addColumn('sparse_vector', $name);
+    }
+
+    /**
+     * A single `rank_feature` field; $positiveScoreImpact false lets a lower value score higher.
+     */
+    public function rankFeature(string $name, bool $positiveScoreImpact = true): PropertyDefinition
+    {
+        return $this->addColumn('rank_feature', $name, $this->positiveScoreImpact($positiveScoreImpact));
+    }
+
+    /**
+     * A `rank_features` field, a map of feature names to values.
+     */
+    public function rankFeatures(string $name, bool $positiveScoreImpact = true): PropertyDefinition
+    {
+        return $this->addColumn('rank_features', $name, $this->positiveScoreImpact($positiveScoreImpact));
+    }
+
+    /**
+     * Only a non-default value is sent.
+     *
+     * @return array<string, bool>
+     */
+    private function positiveScoreImpact(bool $positive): array
+    {
+        return $positive ? [] : ['positive_score_impact' => false];
     }
 
     /**

@@ -8,12 +8,17 @@ use Fledge\Async\Future;
 use Fledge\Elasticsearch\Client\Endpoint;
 use Fledge\Elasticsearch\Client\Exceptions\MissingParameterException;
 use Fledge\Elasticsearch\Client\HttpMethod;
+use Fledge\Elasticsearch\Client\Namespaces\AsyncSearch;
 use Fledge\Elasticsearch\Client\Namespaces\Cluster;
 use Fledge\Elasticsearch\Client\Namespaces\Enrich;
+use Fledge\Elasticsearch\Client\Namespaces\Esql;
 use Fledge\Elasticsearch\Client\Namespaces\Ilm;
 use Fledge\Elasticsearch\Client\Namespaces\Indices;
+use Fledge\Elasticsearch\Client\Namespaces\Inference;
 use Fledge\Elasticsearch\Client\Namespaces\Ingest;
 use Fledge\Elasticsearch\Client\Namespaces\Tasks;
+use Fledge\Elasticsearch\Client\PendingTask;
+use Fledge\Elasticsearch\Client\Reindex;
 use Fledge\Elasticsearch\Client\Response;
 use Fledge\Elasticsearch\Transport\Ndjson;
 
@@ -54,6 +59,74 @@ trait HasEndpoints
     public function ilm(): Ilm
     {
         return new Ilm($this);
+    }
+
+    public function esql(): Esql
+    {
+        return new Esql($this);
+    }
+
+    public function inference(): Inference
+    {
+        return new Inference($this);
+    }
+
+    public function asyncSearch(): AsyncSearch
+    {
+        return new AsyncSearch($this);
+    }
+
+    /**
+     * Reindex (`POST /_reindex`), the elasticsearch-php call shape; see reindexTask() for a polled background task.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws MissingParameterException when body is missing
+     */
+    public function reindex(array $params): Response
+    {
+        Endpoint::required($params, 'body');
+
+        return $this->request(
+            HttpMethod::Post,
+            Endpoint::path('_reindex'),
+            Endpoint::query($params, [
+                'refresh', 'timeout', 'wait_for_active_shards', 'wait_for_completion', 'requests_per_second',
+                'scroll', 'slices', 'max_docs', 'require_alias',
+            ]),
+            $params['body'],
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function reindexAsync(array $params): Future
+    {
+        return async($this->reindex(...), $params);
+    }
+
+    /**
+     * Reindex `$from` into `$to` as a background task (`POST /_reindex?wait_for_completion=false`);
+     * `->wait()` on the returned task polls it to completion.
+     *
+     * @param  array<string, mixed>  $body  extra reindex body keys (script, conflicts, max_docs, ...)
+     * @param  array<string, mixed>  $params  query params (refresh, requests_per_second, slices, ...)
+     */
+    public function reindexTask(string $from, string $to, array $body = [], array $params = []): PendingTask
+    {
+        return (new Reindex($this))->start($from, $to, $body, $params);
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     * @param  array<string, mixed>  $params
+     * @return Future<PendingTask>
+     */
+    public function reindexTaskAsync(string $from, string $to, array $body = [], array $params = []): Future
+    {
+        return async(fn () => $this->reindexTask($from, $to, $body, $params));
     }
 
     /**

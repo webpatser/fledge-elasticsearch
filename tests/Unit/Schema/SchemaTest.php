@@ -248,6 +248,63 @@ it('rejects malformed modifiers', function (Closure $define, string $message): v
     'format' => [fn (Blueprint $b) => $b->date('a')->format(5), 'Format modifier must be a string'],
 ]);
 
+it('compiles the vector and semantic field types', function (): void {
+    [, $schema] = schemaOn();
+
+    $body = $schema->compileMapping(function (Blueprint $index): void {
+        $index->denseVector('embedding', dims: 1024, similarity: 'cosine');
+        $index->denseVector('full', dims: 8, similarity: 'l2_norm', index: false, elementType: 'byte', indexOptions: ['type' => 'hnsw', 'm' => 16]);
+        $index->denseVector('bare');
+        $index->semanticText('bodySemantic', inferenceId: 'e5');
+        $index->semanticText('both', inferenceId: 'e5', searchInferenceId: 'e5-search', chunkingSettings: ['strategy' => 'word', 'max_chunk_size' => 100]);
+        $index->semanticText('plain_semantic');
+        $index->sparseVector('terms');
+        $index->rankFeature('pagerank');
+        $index->rankFeature('url_length', positiveScoreImpact: false);
+        $index->rankFeatures('topics');
+        $index->rankFeatures('negatives', positiveScoreImpact: false);
+        $index->denseVector('copied', dims: 4)->copyTo('all');
+    });
+
+    expect($body['mappings']['properties'])->toBe([
+        'embedding' => ['type' => 'dense_vector', 'dims' => 1024, 'similarity' => 'cosine', 'index' => true],
+        'full' => ['type' => 'dense_vector', 'dims' => 8, 'similarity' => 'l2_norm', 'index' => false, 'element_type' => 'byte', 'index_options' => ['type' => 'hnsw', 'm' => 16]],
+        'bare' => ['type' => 'dense_vector', 'index' => true],
+        'body_semantic' => ['type' => 'semantic_text', 'inference_id' => 'e5'],
+        'both' => ['type' => 'semantic_text', 'inference_id' => 'e5', 'search_inference_id' => 'e5-search', 'chunking_settings' => ['strategy' => 'word', 'max_chunk_size' => 100]],
+        'plain_semantic' => ['type' => 'semantic_text'],
+        'terms' => ['type' => 'sparse_vector'],
+        'pagerank' => ['type' => 'rank_feature'],
+        'url_length' => ['type' => 'rank_feature', 'positive_score_impact' => false],
+        'topics' => ['type' => 'rank_features'],
+        'negatives' => ['type' => 'rank_features', 'positive_score_impact' => false],
+        'copied' => ['type' => 'dense_vector', 'dims' => 4, 'index' => true, 'copy_to' => 'all'],
+    ]);
+});
+
+it('sends vector fields through Schema::create', function (): void {
+    [$transport, $schema] = schemaOn();
+    $transport->push(Response::json([]));
+
+    $schema->create('posts', function (Blueprint $table): void {
+        $table->denseVector('embedding', dims: 1024, similarity: 'cosine');
+        $table->semanticText('body_semantic', inferenceId: 'e5');
+    });
+
+    expect($transport->requests[0]->path)->toBe('/posts')
+        ->and(json_decode((string) $transport->requests[0]->body, true)['mappings']['properties'])->toBe([
+            'embedding' => ['type' => 'dense_vector', 'dims' => 1024, 'similarity' => 'cosine', 'index' => true],
+            'body_semantic' => ['type' => 'semantic_text', 'inference_id' => 'e5'],
+        ]);
+});
+
+it('rejects an invalid vector similarity or element type', function (Closure $define, string $message): void {
+    expect(fn () => $define(new Blueprint('x')))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'similarity' => [fn (Blueprint $b) => $b->denseVector('v', similarity: 'euclid'), 'euclid is an invalid similarity'],
+    'element type' => [fn (Blueprint $b) => $b->denseVector('v', elementType: 'int8'), 'int8 is an invalid element type'],
+]);
+
 it('rejects an unknown dynamic option', function (): void {
     (new Blueprint('x'))->dynamic('maybe');
 })->throws(InvalidArgumentException::class, 'invalid dynamic option');

@@ -6,11 +6,27 @@ use Fledge\Elasticsearch\Client\Client;
 use Fledge\Elasticsearch\Client\Exceptions\ClientResponseException;
 use Fledge\Elasticsearch\Client\HttpMethod;
 use Fledge\Elasticsearch\Client\Refresh;
+use Fledge\Elasticsearch\Query\Retrievers;
+use Illuminate\Support\Facades\DB;
 
 // Against a real Elasticsearch 9.5 at ES_HOST (default http://127.0.0.1:9200).
 
 beforeEach(function (): void {
     $this->client = Client::fromConfig(['hosts' => [getenv('ES_HOST') ?: 'http://127.0.0.1:9200']]);
+
+    // Once per run: the rrf and linear retrievers need a trial license.
+    static $trialStarted = false;
+
+    if (! $trialStarted) {
+        $trialStarted = true;
+
+        try {
+            $this->client->request(HttpMethod::Post, '/_license/start_trial', ['acknowledge' => 'true']);
+        } catch (Throwable) {
+            // Already started or already used: the license is what it is.
+        }
+    }
+
     $this->index = 'fledge-es-test-'.bin2hex(random_bytes(4));
 });
 
@@ -245,6 +261,147 @@ it('manages ingest pipelines and enrich policies', function (): void {
         ->and($this->client->enrich()->executePolicy(['name' => $policy])['status']['phase'])->toBe('COMPLETE');
 
     $this->client->enrich()->deletePolicy(['name' => $policy]);
+})->group('integration');
+
+it('runs an ES|QL builder query with stats', function (): void {
+    $this->client->bulk([
+        'index' => $this->index,
+        'refresh' => true,
+        'body' => [
+            ['index' => (object) []], ['category' => 'surf', 'price' => 10],
+            ['index' => (object) []], ['category' => 'surf', 'price' => 20],
+            ['index' => (object) []], ['category' => 'skate', 'price' => 5],
+        ],
+    ]);
+
+    $rows = $this->client->esql()->from($this->index)
+        ->where('price', '>=', 5)
+        ->stats('count = COUNT(*), total = SUM(price)', by: 'category.keyword')
+        ->sortDesc('count')
+        ->limit(10)
+        ->get();
+
+    expect($rows)->toHaveCount(2)
+        ->and($rows->first()['count'])->toBe(2)
+        ->and($rows->first()['category.keyword'])->toBe('surf')
+        ->and((float) $rows->first()['total'])->toBe(30.0);
+
+    $query = $this->client->esql()->query(
+        'FROM '.$this->index.' | WHERE category.keyword == ?category | STATS count = COUNT(*)',
+        ['category' => 'skate'],
+    );
+
+    expect($query->first()['count'])->toBe(1);
+})->group('integration');
+
+it('reindexes in the background and waits for the task', function (): void {
+    $destination = $this->index.'-copy';
+
+    try {
+        $this->client->bulk([
+            'index' => $this->index,
+            'refresh' => true,
+            'body' => array_merge(...array_map(fn (int $i): array => [['index' => (object) []], ['n' => $i]], range(1, 20))),
+        ]);
+
+        $task = $this->client->reindexTask(from: $this->index, to: $destination, params: ['refresh' => true]);
+        $done = $task->wait(pollInterval: 0.2, timeout: 60);
+
+        expect($task->id)->toBeString()
+            ->and($done['completed'])->toBeTrue()
+            ->and($done['response']['created'])->toBe(20)
+            ->and($this->client->count(['index' => $destination])['count'])->toBe(20);
+    } finally {
+        $this->client->request(HttpMethod::Delete, '/'.$destination, ['ignore_unavailable' => true]);
+    }
+})->group('integration');
+
+it('searches dense vectors with knn and hybrid retrievers', function (): void {
+    $this->client->indices()->create(['index' => $this->index, 'body' => ['mappings' => ['properties' => [
+        'title' => ['type' => 'text'],
+        'embedding' => ['type' => 'dense_vector', 'dims' => 3, 'index' => true, 'similarity' => 'cosine'],
+    ]]]]);
+    $this->client->bulk([
+        'index' => $this->index,
+        'refresh' => true,
+        'body' => [
+            ['index' => ['_id' => '1']], ['title' => 'lisbon flights', 'embedding' => [1.0, 0.0, 0.0]],
+            ['index' => ['_id' => '2']], ['title' => 'porto hotels', 'embedding' => [0.0, 1.0, 0.0]],
+            ['index' => ['_id' => '3']], ['title' => 'madrid trains', 'embedding' => [0.0, 0.0, 1.0]],
+        ],
+    ]);
+
+    config()->set('database.connections.es_integration', [
+        'driver' => 'elasticsearch',
+        'hosts' => [getenv('ES_HOST') ?: 'http://127.0.0.1:9200'],
+        'options' => ['bypass_map_validation' => true],
+    ]);
+    DB::purge('es_integration');
+    $table = fn () => DB::connection('es_integration')->setClient($this->client)->table($this->index);
+
+    $nearest = $table()->knn('embedding', [0.9, 0.1, 0.0], k: 1, candidates: 3)->get();
+
+    expect($nearest)->toHaveCount(1)
+        ->and($nearest->first()['title'])->toBe('lisbon flights');
+
+    try {
+        $hybrid = $table()
+            ->hybrid(fn (Retrievers $r) => $r
+                ->standard(fn ($q) => $q->where('title', 'porto'))
+                ->knn('embedding', [0.9, 0.1, 0.0], k: 3)
+            )
+            ->get();
+    } catch (Throwable $e) {
+        // RRF needs an Enterprise or trial license (Basic answers 403 "license non-compliant").
+        if (str_contains($e->getMessage(), 'license') || $e->getCode() === 403) {
+            $this->markTestSkipped('The rrf retriever is not available: '.$e->getMessage());
+        }
+
+        throw $e;
+    }
+
+    expect($hybrid->pluck('title')->all())->toContain('lisbon flights', 'porto hotels');
+})->group('integration');
+
+it('searches a semantic_text field when an inference endpoint is available', function (): void {
+    $inferenceId = $this->index.'-e5';
+
+    try {
+        $this->client->inference()->put(
+            $inferenceId,
+            task: 'text_embedding',
+            service: 'elasticsearch',
+            settings: ['model_id' => '.multilingual-e5-small', 'num_allocations' => 1, 'num_threads' => 1],
+            params: ['timeout' => '120s'],
+        );
+        $vectors = $this->client->inference()->embed($inferenceId, ['lisbon', 'porto']);
+    } catch (Throwable $e) {
+        $this->markTestSkipped('No usable inference endpoint: '.$e->getMessage());
+    }
+
+    try {
+        expect($vectors)->toHaveCount(2)
+            ->and($vectors->first())->not->toBeEmpty();
+
+        $this->client->indices()->create(['index' => $this->index, 'body' => ['mappings' => ['properties' => [
+            'body' => ['type' => 'semantic_text', 'inference_id' => $inferenceId],
+        ]]]]);
+        $this->client->bulk([
+            'index' => $this->index,
+            'refresh' => true,
+            'body' => [
+                ['index' => ['_id' => '1']], ['body' => 'cheap flights to Lisbon'],
+                ['index' => ['_id' => '2']], ['body' => 'a recipe for sourdough bread'],
+            ],
+        ]);
+
+        $hits = $this->client->search(['index' => $this->index, 'body' => ['query' => ['semantic' => ['field' => 'body', 'query' => 'airfare to Portugal']]]]);
+
+        expect($hits['hits']['hits'][0]['_id'])->toBe('1');
+    } finally {
+        $this->client->request(HttpMethod::Delete, '/'.$this->index, ['ignore_unavailable' => true]);
+        $this->client->inference()->delete($inferenceId, force: true);
+    }
 })->group('integration');
 
 it('lists and cancels tasks', function (): void {

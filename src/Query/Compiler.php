@@ -42,12 +42,29 @@ final class Compiler extends Grammar
         $params = ['index' => $query->getFrom()];
         $body = [];
 
-        if (($clause = $this->queryClause($query, $query->wheres)) !== []) {
-            $body['query'] = $clause;
-        }
+        $retriever = $query->retrievers !== null || $query->rerank !== null;
 
-        if ($query->orders) {
-            $body['sort'] = $this->sort($query);
+        if ($retriever) {
+            $sort = $query->orders ? $this->sort($query) : [];
+
+            if ($query->pitId !== null) {
+                $sort = [...$sort, ['_shard_doc' => ['order' => 'asc']]];
+            }
+
+            $body['retriever'] = $this->retriever($query, $sort, $query->searchAfter);
+        } else {
+            if (($clause = $this->queryClause($query, $query->wheres)) !== []) {
+                $body['query'] = $clause;
+            }
+
+            if ($query->knn !== []) {
+                $knn = array_map(fn (Knn $knn): array => $this->knn($query, $knn), $query->knn);
+                $body['knn'] = count($knn) === 1 ? $knn[0] : $knn;
+            }
+
+            if ($query->orders) {
+                $body['sort'] = $this->sort($query);
+            }
         }
 
         if ($query->offset) {
@@ -56,6 +73,10 @@ final class Compiler extends Grammar
 
         $body['size'] = $query->resolvedSize();
 
+        if ($query->minScore !== null) {
+            $body['min_score'] = $query->minScore;
+        }
+
         foreach ($query->bodyParameters as $name => $value) {
             $body[$name] = $value;
         }
@@ -63,10 +84,13 @@ final class Compiler extends Grammar
         if ($query->pitId !== null) {
             unset($params['index']);
             $body['pit'] = ['id' => $query->pitId, 'keep_alive' => $query->keepAlive];
-            $body['sort'] = [...$body['sort'] ?? [], ['_shard_doc' => ['order' => 'asc']]];
+
+            if (! $retriever) {
+                $body['sort'] = [...$body['sort'] ?? [], ['_shard_doc' => ['order' => 'asc']]];
+            }
         }
 
-        if ($query->searchAfter !== null) {
+        if ($query->searchAfter !== null && ! $retriever) {
             $body['search_after'] = $query->searchAfter;
         }
 
@@ -206,6 +230,188 @@ final class Compiler extends Grammar
     }
 
     /**
+     * The `retriever` of a hybrid() or rerank() search. Without hybrid() the
+     * wheres form a standard retriever (fused by rrf with any knn() searches,
+     * which become knn retrievers); with hybrid() its retrievers are fused
+     * (rrf unless linear(), a single one as is) and the wheres filter them.
+     * rerank() wraps the result in a text_similarity_reranker. Sort and
+     * search_after go into the standard retriever of the wheres; other
+     * retriever trees cannot sort.
+     *
+     * @param  list<array<string, array<string, mixed>>>  $sort
+     * @param  list<mixed>|null  $searchAfter
+     * @return array<string, mixed>
+     *
+     * @throws \InvalidArgumentException when sorting a retriever tree without such a standard retriever
+     */
+    private function retriever(Builder $query, array $sort, ?array $searchAfter): array
+    {
+        $retrievers = $query->retrievers;
+        $wheres = $this->queryClause($query, $query->wheres);
+        $knn = array_map(fn (Knn $knn): array => ['knn' => $this->knn($query, $knn)], $query->knn);
+        $sorted = false;
+        $filter = [];
+        // Elasticsearch defaults rank_window_size to 10 and rejects a window below from + size.
+        $window = max((int) $query->offset + $query->resolvedSize(), 10);
+
+        if ($retrievers === null) {
+            $children = $knn;
+
+            if ($wheres !== [] || $knn === []) {
+                $standard = ['query' => $wheres ?: ['match_all' => new \stdClass]];
+
+                if ($sort !== []) {
+                    $standard['sort'] = $sort;
+                }
+
+                if ($searchAfter !== null) {
+                    $standard['search_after'] = $searchAfter;
+                }
+
+                $sorted = true;
+                array_unshift($children, ['standard' => $standard]);
+            }
+        } else {
+            $children = [
+                ...array_map(fn (Builder|Knn $retriever): array => $retriever instanceof Knn
+                    ? ['knn' => $this->knn($query, $retriever)]
+                    : ['standard' => ['query' => $this->queryClause($retriever, $retriever->wheres) ?: ['match_all' => new \stdClass]]],
+                    $retrievers->retrievers),
+                ...$knn,
+            ];
+            $filter = $wheres;
+        }
+
+        if (! $sorted && ($sort !== [] || $searchAfter !== null)) {
+            throw new \InvalidArgumentException('Hybrid retrievers cannot be sorted or paged with search_after; sort a standard retriever (rerank() without hybrid()) instead.');
+        }
+
+        $root = count($children) === 1 && $retrievers?->fusion === null
+            ? self::withFilter($children[0], $filter)
+            : $this->fusion($children, $retrievers, $filter, $window);
+
+        if ($query->rerank === null) {
+            return $root;
+        }
+
+        $rerank = $query->rerank;
+        $reranker = [
+            'retriever' => $root,
+            'field' => $rerank['field'],
+            'inference_id' => $rerank['inferenceId'],
+            'inference_text' => $rerank['text'],
+            'rank_window_size' => $rerank['rankWindowSize'] ?? $window,
+        ];
+
+        if ($rerank['minScore'] !== null) {
+            $reranker['min_score'] = $rerank['minScore'];
+        }
+
+        return ['text_similarity_reranker' => $reranker];
+    }
+
+    /**
+     * An rrf or linear retriever over $children, with rank_window_size as
+     * given, else $window (from + size, at least 10).
+     *
+     * @param  list<array<string, mixed>>  $children
+     * @param  array<string, mixed>  $filter
+     * @return array<string, mixed>
+     */
+    private function fusion(array $children, ?Retrievers $retrievers, array $filter, int $window): array
+    {
+        if ($retrievers?->fusion === 'linear') {
+            $entries = [];
+
+            foreach ($children as $position => $child) {
+                $entry = ['retriever' => $child, 'weight' => (float) ($retrievers->weights[$position] ?? 1.0)];
+
+                if ($retrievers->normalizer !== null) {
+                    $entry['normalizer'] = $retrievers->normalizer;
+                }
+
+                $entries[] = $entry;
+            }
+
+            $linear = ['retrievers' => $entries, 'rank_window_size' => $retrievers->rankWindowSize ?? $window];
+
+            if ($filter !== []) {
+                $linear['filter'] = $filter;
+            }
+
+            return ['linear' => $linear];
+        }
+
+        $rrf = ['retrievers' => $children, 'rank_window_size' => $retrievers->rankWindowSize ?? $window];
+
+        if ($retrievers?->rankConstant !== null) {
+            $rrf['rank_constant'] = $retrievers->rankConstant;
+        }
+
+        if ($filter !== []) {
+            $rrf['filter'] = $filter;
+        }
+
+        return ['rrf' => $rrf];
+    }
+
+    /**
+     * $retriever (a single standard or knn retriever) with $filter added to its own.
+     *
+     * @param  array<string, mixed>  $retriever
+     * @param  array<string, mixed>  $filter
+     * @return array<string, mixed>
+     */
+    private static function withFilter(array $retriever, array $filter): array
+    {
+        if ($filter === []) {
+            return $retriever;
+        }
+
+        $type = (string) array_key_first($retriever);
+        $own = $retriever[$type]['filter'] ?? null;
+        $retriever[$type]['filter'] = $own === null ? $filter : [$own, $filter];
+
+        return $retriever;
+    }
+
+    /**
+     * One kNN search, as the top-level `knn` option or a `knn` retriever.
+     *
+     * @return array<string, mixed>
+     */
+    private function knn(Builder $query, Knn $knn): array
+    {
+        $clause = ['field' => $this->column($query, $knn->field)];
+
+        if ($knn->vector !== null) {
+            $clause['query_vector'] = $knn->vector;
+        } else {
+            $clause['query_vector_builder'] = ['text_embedding' => ['model_id' => $knn->inferenceId, 'model_text' => $knn->text]];
+        }
+
+        $clause['k'] = $knn->k;
+
+        if ($knn->candidates !== null) {
+            $clause['num_candidates'] = $knn->candidates;
+        }
+
+        if ($knn->similarity !== null) {
+            $clause['similarity'] = $knn->similarity;
+        }
+
+        if ($knn->filter !== null && ($filter = $this->queryClause($knn->filter, $knn->filter->wheres)) !== []) {
+            $clause['filter'] = $filter;
+        }
+
+        if ($knn->boost !== null) {
+            $clause['boost'] = $knn->boost;
+        }
+
+        return $clause;
+    }
+
+    /**
      * Fold [clause, or, not] triples into pdphilip's bool layout.
      *
      * @param  list<array{0: array<string, mixed>, 1: bool, 2: bool}>  $clauses
@@ -269,6 +475,7 @@ final class Compiler extends Grammar
             'null', 'notnull' => ['exists' => ['field' => $where['column']]],
             'between' => $this->between($where),
             'prefix' => ['prefix' => [$this->indexable($query, $where['column']) => ['value' => $where['value'], ...$where['options']]]],
+            'semantic' => ['semantic' => ['field' => $where['column'], 'query' => $where['value']]],
             'nested' => $this->queryClause($where['query'], $where['query']->wheres),
             'raw' => is_array($where['sql']) ? $where['sql'] : (array) json_decode((string) $where['sql'], true, 512, JSON_THROW_ON_ERROR),
             default => throw new \InvalidArgumentException("Unsupported where type: {$where['type']}"),
