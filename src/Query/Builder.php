@@ -68,9 +68,15 @@ final class Builder extends BaseBuilder
     public ?string $opType = null;
 
     /**
-     * `conflicts` for `_delete_by_query` (pdphilip's default: abort).
+     * How `_delete_by_query` handles version conflicts: `abort` (pdphilip's
+     * default) or `proceed`. `_update_by_query` always proceeds, as in pdphilip.
      */
     public string $conflicts = 'abort';
+
+    /**
+     * The values onConflicts() accepts.
+     */
+    public const array CONFLICTS = ['abort', 'proceed'];
 
     /**
      * Keep `id` in the stored source on insert (pdphilip's `store_ids_in_document`).
@@ -199,6 +205,31 @@ final class Builder extends BaseBuilder
     public function withRefresh(bool|string $refresh): static
     {
         $this->refresh = $refresh;
+
+        return $this;
+    }
+
+    /**
+     * Count version conflicts in delete() instead of aborting on the first
+     * (`conflicts=proceed`), as pdphilip's proceedOnConflicts().
+     */
+    public function proceedOnConflicts(): static
+    {
+        return $this->onConflicts('proceed');
+    }
+
+    /**
+     * Set how delete() handles version conflicts: `abort` or `proceed`.
+     *
+     * @throws \InvalidArgumentException for any other value
+     */
+    public function onConflicts(string $option = 'proceed'): static
+    {
+        if (! in_array($option, self::CONFLICTS, true)) {
+            throw new \InvalidArgumentException("{$option} is an invalid conflict option, valid options are: ".implode(', ', self::CONFLICTS));
+        }
+
+        $this->conflicts = $option;
 
         return $this;
     }

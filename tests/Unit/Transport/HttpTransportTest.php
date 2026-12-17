@@ -29,6 +29,47 @@ it('reuses one keep-alive connection for sequential requests', function (): void
         ->and($second['connection'])->toBe($first['connection']);
 });
 
+it('sends a write after 2 s idle on a fresh connection, with a full pool', function (): void {
+    // fledge-fiber does not send a non-idempotent request on a keep-alive
+    // connection idle past its 2 s grace (Elasticsearch sends no Keep-Alive
+    // timeout): the server may have closed it, and a write is never resent.
+    // With the pool full the idle socket is closed for a new one, which used
+    // to deadlock (fixed in fledge-fiber 13.48). The canary runs in a child
+    // process killed after 15 s, so a return of the deadlock fails this test
+    // instead of stalling the suite.
+    $process = proc_open([PHP_BINARY, __DIR__.'/../../Fixtures/post-after-idle.php', $this->server->host()], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    stream_set_blocking($pipes[1], false);
+    $output = '';
+    $deadline = microtime(true) + 15;
+
+    while (! str_contains($output, "\n") && microtime(true) < $deadline) {
+        $read = [$pipes[1]];
+        $write = $except = null;
+
+        if (stream_select($read, $write, $except, 0, 100_000) > 0) {
+            $chunk = fread($pipes[1], 8192);
+            $output .= $chunk === false ? '' : $chunk;
+
+            if (feof($pipes[1])) {
+                break;
+            }
+        }
+    }
+
+    proc_terminate($process, 9);
+    proc_close($process);
+
+    expect($output)->not->toBe('', 'The POST-after-idle canary hung for 15 s: the pool deadlock is back');
+
+    $result = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($result['error'])->toBeNull()
+        ->and($result['seconds'])->toBeLessThan(2.0)
+        ->and($result['connections'])->toHaveCount(3)
+        ->and($result['connections'][1])->not->toBe($result['connections'][0])
+        ->and($result['connections'][2])->toBe($result['connections'][1]);
+});
+
 it('overlaps concurrently() requests on one loop', function (): void {
     $start = microtime(true);
 

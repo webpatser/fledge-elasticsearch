@@ -488,6 +488,23 @@ it('deletes by query and by id', function (): void {
         ->and($transport->last()->bodyString())->toBe('{"query":{"term":{"_id":{"value":"c1"}}}}');
 });
 
+it('proceeds on version conflicts when asked', function (): void {
+    $transport = (new StubTransport)->push(Response::json(['deleted' => 3]), Response::json(['deleted' => 1]));
+
+    $builder = esTable('consent_logs', $transport)->where('consented_at', '<', '2025-12-17');
+
+    expect($builder->proceedOnConflicts())->toBe($builder);
+
+    $builder->delete();
+    $proceed = $transport->last();
+    esTable('consent_logs', $transport)->proceedOnConflicts()->onConflicts('abort')->delete('c1');
+
+    expect($proceed->query)->toBe(['conflicts' => 'proceed', 'refresh' => 'true'])
+        ->and($transport->last()->query)->toBe(['conflicts' => 'abort', 'refresh' => 'true'])
+        ->and(fn () => esTable('consent_logs', $transport)->onConflicts('skip'))
+        ->toThrow(InvalidArgumentException::class, 'skip is an invalid conflict option, valid options are: abort, proceed');
+});
+
 it('runs rawSearch on the query index and rawDsl as given', function (): void {
     $transport = (new StubTransport)->push(
         esSearchResponse([['_index' => 'fulmo_vehicles', '_id' => 'AB123C', '_source' => ['merk' => 'VW']]], 1),

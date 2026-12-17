@@ -6,8 +6,10 @@ use Fledge\Elasticsearch\Client\Client;
 use Fledge\Elasticsearch\Client\Exceptions\ClientResponseException;
 use Fledge\Elasticsearch\Client\Exceptions\ServerResponseException;
 use Fledge\Elasticsearch\Client\HttpMethod;
+use Fledge\Elasticsearch\Client\Response;
 use Fledge\Elasticsearch\Testing\FakeTransport;
 use Fledge\Elasticsearch\Tests\Support\StubTransport;
+use Fledge\Elasticsearch\Transport\Request;
 
 beforeEach(function (): void {
     $this->fake = new FakeTransport;
@@ -65,6 +67,40 @@ it('records a bulk body as an empty decoded body but keeps the raw one', functio
 
     expect($this->fake->lastBody())->toBe([])
         ->and($this->fake->sent()[0]->bodyString())->toContain('"title":"x"');
+});
+
+it('builds bulk answers from the sent lines with respondUsing()', function (): void {
+    $this->fake->respond(['queued' => true])->respondUsing(function (array $request, Request $sent): array {
+        $actions = array_values(array_filter($request['lines'], fn (array $line): bool => isset($line['index'])));
+
+        return [
+            'errors' => false,
+            'path' => $request['path'],
+            'method' => $sent->method->value,
+            'items' => array_map(fn (array $action): array => ['index' => ['_id' => $action['index']['_id'], 'status' => 201]], $actions),
+        ];
+    });
+
+    $queued = $this->client->search(['index' => 'news']);
+    $bulk = $this->client->bulk(['index' => 'news', 'body' => [['index' => ['_id' => 'a']], ['t' => 1], ['index' => ['_id' => 'b']], ['t' => 2]]]);
+    $search = $this->client->search(['index' => 'news', 'body' => ['size' => 1]]);
+
+    expect($queued['queued'])->toBeTrue()
+        ->and($bulk['items'])->toBe([['index' => ['_id' => 'a', 'status' => 201]], ['index' => ['_id' => 'b', 'status' => 201]]])
+        ->and($bulk['method'])->toBe('POST')
+        ->and($search['path'])->toBe('/news/_search')
+        ->and($search['items'])->toBe([]);
+});
+
+it('passes a Response from the responder through and stops after respondUsing(null)', function (): void {
+    $this->fake->respondUsing(fn (array $request): Response => new Response(409, [], '{"error":{"type":"version_conflict_engine_exception"},"status":409}', 'Conflict'));
+
+    expect(fn () => $this->client->index(['index' => 'news', 'id' => '1', 'body' => ['t' => 1]]))
+        ->toThrow(ClientResponseException::class);
+
+    $this->fake->respondUsing(null);
+
+    expect($this->client->search(['index' => 'news'])['hits']['hits'])->toBe([]);
 });
 
 it('answers queued responses in order', function (): void {

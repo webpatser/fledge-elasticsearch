@@ -26,6 +26,8 @@ use Illuminate\Database\Eloquent\Model as BaseModel;
  * @method static Builder<static> withoutRefresh()
  * @method static Builder<static> withRefresh(bool|string $refresh)
  * @method static Builder<static> withOpType(?string $opType)
+ * @method static Builder<static> proceedOnConflicts()
+ * @method static Builder<static> onConflicts(string $option = 'proceed')
  * @method static Builder<static> withSuffix(string $suffix)
  * @method static Builder<static> withTrackTotalHits(bool|int $value = true)
  * @method static Builder<static> searchAfter(?array<int, mixed> $searchAfter)

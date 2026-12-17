@@ -83,7 +83,7 @@ try {
 }
 ```
 
-Available endpoints: `search`, `msearch`, `count`, `get`, `mget`, `index`, `create`, `update`, `delete`, `bulk`, `deleteByQuery`, `updateByQuery`, `scroll`, `clearScroll`, `openPointInTime`, `closePointInTime`, `fieldCaps`, `exists`, plus the `indices()`, `tasks()`, `ingest()`, `enrich()` and `cluster()` namespaces. Anything else goes through `request()`:
+Available endpoints: `search`, `msearch`, `count`, `get`, `mget`, `index`, `create`, `update`, `delete`, `bulk`, `deleteByQuery`, `updateByQuery`, `scroll`, `clearScroll`, `openPointInTime`, `closePointInTime`, `fieldCaps`, `exists`, plus the `indices()` (including data streams, `close`, `open` and `rollover`), `ilm()`, `tasks()`, `ingest()`, `enrich()` and `cluster()` namespaces. Anything else goes through `request()`:
 
 ```php
 use Fledge\Elasticsearch\Client\HttpMethod;
@@ -94,6 +94,8 @@ $client->request(HttpMethod::Get, '/_cat/indices', ['format' => 'json']);
 A 4xx throws `ClientResponseException`, a 5xx `ServerResponseException`; the code is the HTTP status. A 200 with `timed_out: true` is returned as is. Bulk and msearch bodies are streamed as NDJSON; `Ndjson::fromFile()` sends a bulk file without loading it.
 
 Network failures mark the node dead and retry on the next one; when every node is dead the one due soonest is still tried, so a single-node setup never blacks out. A read that times out is retried without marking its node dead. GET, HEAD, DELETE and read-only POSTs (search, msearch, count, mget, ...) may be retried after they reached the server; writes are only retried when they never left the client, so a bulk or index request never runs twice.
+
+Keep-alive and POST: a POST (bulk, update, `*_by_query`, an index without id, and also search, msearch and count with a body) is never sent on a keep-alive connection that sat idle for more than 2 seconds; it opens a fresh connection instead. Elasticsearch sends no `Keep-Alive` timeout, so after that grace the client cannot tell whether the server or a load balancer has closed the socket, and a request that dies on a stale socket may already have run, so a write could not be retried safely. This is fledge-fiber's HTTP client rule and deliberate: under a steady write load the connections stay warm, after a pause the first write costs one TCP (and TLS) handshake. GET, HEAD, PUT and DELETE reuse idle connections.
 
 ## Concurrency
 
@@ -143,6 +145,7 @@ Product::find('abc123');
 Product::where('brand', 'Firewire')->paginate(25);       // total from hits.total
 Product::query()->chunkById(500, fn ($products) => /* ... */);   // point in time + search_after
 Product::withoutRefresh()->insert($rows);                 // one _bulk request
+Product::where('status', 'stale')->proceedOnConflicts()->delete();   // _delete_by_query with conflicts=proceed
 Product::updateOrCreate(['sku' => 'FW-1'], ['price' => 649.0]);
 Product::rawSearch(['query' => ['match' => ['name' => 'fish']]]);
 Product::where('name', 'fish')->toDsl();                  // the search params get() would send
@@ -214,6 +217,18 @@ $fake->timesOut();
 
 $fake->lastRequest();   // method, path, index, query, body
 $fake->lastBody();      // the decoded JSON body
+```
+
+To answer from the request itself, give the fake a responder. It runs once the queue is empty (queued responses still win) until `respondUsing(null)`, and gets the recorded request with an NDJSON body decoded under `lines`, plus the raw `Request`. Return a body array for a 200, or a `Response` for any other status:
+
+```php
+$fake->respondUsing(fn (array $request) => [
+    'errors' => false,
+    'items' => array_map(
+        fn (array $action) => ['index' => ['_id' => $action['index']['_id'] ?? null, 'status' => 201]],
+        array_values(array_filter($request['lines'], fn (array $line) => isset($line['index']))),
+    ),
+]);
 ```
 
 Models hit the fake too. Without the container, hand a connection the fake client yourself: `$connection->setClient($fake->client)`.

@@ -7,6 +7,7 @@ namespace Fledge\Elasticsearch\Testing;
 use Fledge\Elasticsearch\Client\Client;
 use Fledge\Elasticsearch\Client\Response;
 use Fledge\Elasticsearch\Laravel\Connection;
+use Fledge\Elasticsearch\Transport\Ndjson;
 use Fledge\Elasticsearch\Transport\Request;
 use Fledge\Elasticsearch\Transport\Transport;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
@@ -22,7 +23,14 @@ use Symfony\Component\HttpFoundation\Response as HttpResponse;
  * respond, hits, rejects, fails, rejectsSort, rejectsComplexQuery, timesOut,
  * requests, last, lastRequest, lastBody) matches overheid.io's FakeElasticsearch.
  *
+ * respondUsing() answers from the request instead: a responder that sees the
+ * recorded request (plus the decoded NDJSON `lines` of a bulk or msearch)
+ * builds the response, for example a `_bulk` answer with one item per sent
+ * action. Queued responses still come first; the responder answers only once
+ * the queue is empty, until respondUsing(null) removes it.
+ *
  * @phpstan-type RecordedRequest array{method: string, path: string, index: string, query: array<string, mixed>, body: array<string, mixed>}
+ * @phpstan-type ResponderRequest array{method: string, path: string, index: string, query: array<string, mixed>, body: array<string, mixed>, lines: list<mixed>}
  */
 final class FakeTransport implements Transport
 {
@@ -34,6 +42,9 @@ final class FakeTransport implements Transport
 
     /** @var list<Request> */
     private array $sent = [];
+
+    /** @var (\Closure(ResponderRequest, Request): (array<array-key, mixed>|Response))|null */
+    private ?\Closure $responder = null;
 
     public readonly Client $client;
 
@@ -184,6 +195,22 @@ final class FakeTransport implements Transport
     }
 
     /**
+     * Answer requests the queue has no response for with $responder, until
+     * called with null. The responder gets the recorded request with its
+     * NDJSON body decoded line by line under `lines` (empty for a JSON body),
+     * and the Request as the Client sent it; it returns a body array (sent
+     * with status 200) or a Response for any other status.
+     *
+     * @param  (\Closure(ResponderRequest, Request): (array<array-key, mixed>|Response))|null  $responder
+     */
+    public function respondUsing(?\Closure $responder): self
+    {
+        $this->responder = $responder;
+
+        return $this;
+    }
+
+    /**
      * Queue the error Elasticsearch sends for a query it cannot parse.
      */
     public function rejects(): self
@@ -237,10 +264,11 @@ final class FakeTransport implements Transport
     public function send(Request $request): Response
     {
         $path = rawurldecode($request->path);
-        $body = json_decode($request->bodyString() ?? '', true);
+        $raw = $request->bodyString() ?? '';
+        $body = json_decode($raw, true);
 
         $this->sent[] = $request;
-        $this->requests[] = [
+        $this->requests[] = $recorded = [
             'method' => $request->method->value,
             'path' => $path,
             'index' => explode('/', trim($path, '/'))[0],
@@ -248,7 +276,19 @@ final class FakeTransport implements Transport
             'body' => is_array($body) ? $body : [],
         ];
 
-        $next = array_shift($this->queue) ?? ['status' => 200, 'body' => [
+        $next = array_shift($this->queue);
+
+        if ($next === null && $this->responder !== null) {
+            $answer = ($this->responder)($recorded + ['lines' => self::lines($request, $raw)], $request);
+
+            if ($answer instanceof Response) {
+                return $answer;
+            }
+
+            $next = ['status' => 200, 'body' => $answer];
+        }
+
+        $next ??= ['status' => 200, 'body' => [
             'took' => 1,
             'timed_out' => false,
             'hits' => ['total' => ['value' => 0, 'relation' => 'eq'], 'max_score' => null, 'hits' => []],
@@ -263,6 +303,28 @@ final class FakeTransport implements Transport
             json_encode($next['body'], JSON_THROW_ON_ERROR),
             HttpResponse::$statusTexts[$next['status']] ?? '',
         );
+    }
+
+    /**
+     * The decoded lines of an NDJSON body, or an empty list for any other body.
+     *
+     * @return list<mixed>
+     */
+    private static function lines(Request $request, string $raw): array
+    {
+        if (! $request->body instanceof Ndjson) {
+            return [];
+        }
+
+        $lines = [];
+
+        foreach (explode("\n", $raw) as $line) {
+            if (trim($line) !== '') {
+                $lines[] = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            }
+        }
+
+        return $lines;
     }
 
     /**

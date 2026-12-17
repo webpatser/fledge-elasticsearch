@@ -51,6 +51,19 @@ dataset('endpoints', [
     'indices getIndexTemplate' => [fn (Client $c) => $c->indices()->getIndexTemplate(['name' => 't']), HttpMethod::Get, '/_index_template/t', [], null],
     'indices deleteIndexTemplate' => [fn (Client $c) => $c->indices()->deleteIndexTemplate(['name' => 't']), HttpMethod::Delete, '/_index_template/t', [], null],
     'indices existsIndexTemplate' => [fn (Client $c) => $c->indices()->existsIndexTemplate(['name' => 't']), HttpMethod::Head, '/_index_template/t', [], null],
+    'indices createDataStream' => [fn (Client $c) => $c->indices()->createDataStream(['name' => 'logs-app', 'master_timeout' => '30s']), HttpMethod::Put, '/_data_stream/logs-app', ['master_timeout' => '30s'], null],
+    'indices getDataStream' => [fn (Client $c) => $c->indices()->getDataStream(['name' => ['logs-a', 'logs-b'], 'verbose' => true]), HttpMethod::Get, '/_data_stream/logs-a%2Clogs-b', ['verbose' => 'true'], null],
+    'indices getDataStream all' => [fn (Client $c) => $c->indices()->getDataStream(['expand_wildcards' => 'all']), HttpMethod::Get, '/_data_stream', ['expand_wildcards' => 'all'], null],
+    'indices deleteDataStream' => [fn (Client $c) => $c->indices()->deleteDataStream(['name' => 'logs-app', 'expand_wildcards' => 'open']), HttpMethod::Delete, '/_data_stream/logs-app', ['expand_wildcards' => 'open'], null],
+    'indices close' => [fn (Client $c) => $c->indices()->close(['index' => ['a', 'b'], 'wait_for_active_shards' => 1]), HttpMethod::Post, '/a%2Cb/_close', ['wait_for_active_shards' => '1'], null],
+    'indices open' => [fn (Client $c) => $c->indices()->open(['index' => 'a', 'ignore_unavailable' => true]), HttpMethod::Post, '/a/_open', ['ignore_unavailable' => 'true'], null],
+    'indices rollover' => [fn (Client $c) => $c->indices()->rollover(['alias' => 'logs', 'body' => ['conditions' => ['max_docs' => 1]], 'dry_run' => true]), HttpMethod::Post, '/logs/_rollover', ['dry_run' => 'true'], '{"conditions":{"max_docs":1}}'],
+    'indices rollover to new index' => [fn (Client $c) => $c->indices()->rollover(['alias' => 'logs', 'new_index' => 'logs-000002', 'lazy' => true]), HttpMethod::Post, '/logs/_rollover/logs-000002', ['lazy' => 'true'], null],
+    'ilm putLifecycle' => [fn (Client $c) => $c->ilm()->putLifecycle(['policy' => 'hot', 'body' => ['policy' => ['phases' => []]], 'timeout' => '5s']), HttpMethod::Put, '/_ilm/policy/hot', ['timeout' => '5s'], '{"policy":{"phases":[]}}'],
+    'ilm getLifecycle' => [fn (Client $c) => $c->ilm()->getLifecycle(['policy' => 'hot']), HttpMethod::Get, '/_ilm/policy/hot', [], null],
+    'ilm getLifecycle all' => [fn (Client $c) => $c->ilm()->getLifecycle(), HttpMethod::Get, '/_ilm/policy', [], null],
+    'ilm deleteLifecycle' => [fn (Client $c) => $c->ilm()->deleteLifecycle(['policy' => 'hot', 'master_timeout' => '30s']), HttpMethod::Delete, '/_ilm/policy/hot', ['master_timeout' => '30s'], null],
+    'ilm explainLifecycle' => [fn (Client $c) => $c->ilm()->explainLifecycle(['index' => 'logs-*', 'only_managed' => true, 'only_errors' => false]), HttpMethod::Get, '/logs-%2A/_ilm/explain', ['only_managed' => 'true', 'only_errors' => 'false'], null],
     'tasks get' => [fn (Client $c) => $c->tasks()->get(['task_id' => 'n:1', 'wait_for_completion' => true]), HttpMethod::Get, '/_tasks/n%3A1', ['wait_for_completion' => 'true'], null],
     'tasks cancel' => [fn (Client $c) => $c->tasks()->cancel(['task_id' => 'n:1']), HttpMethod::Post, '/_tasks/n%3A1/_cancel', [], null],
     'tasks cancel all' => [fn (Client $c) => $c->tasks()->cancel(['actions' => '*reindex']), HttpMethod::Post, '/_tasks/_cancel', ['actions' => '*reindex'], null],
@@ -79,10 +92,15 @@ it('sends the right request per endpoint', function (Closure $call, HttpMethod $
 it('has a working Async twin', function (): void {
     $response = $this->client->getAsync(['index' => 'a', 'id' => '1'])->await();
     $health = $this->client->cluster()->healthAsync()->await();
+    $policy = $this->client->ilm()->getLifecycleAsync(['policy' => 'hot'])->await();
+    $rollover = $this->client->indices()->rolloverAsync(['alias' => 'logs'])->await();
 
     expect($response)->toBeInstanceOf(Response::class)
         ->and($health)->toBeInstanceOf(Response::class)
-        ->and($this->transport->requests)->toHaveCount(2);
+        ->and($policy)->toBeInstanceOf(Response::class)
+        ->and($rollover)->toBeInstanceOf(Response::class)
+        ->and($this->transport->requests)->toHaveCount(4)
+        ->and($this->transport->last()->path)->toBe('/logs/_rollover');
 });
 
 it('reads HEAD endpoints as booleans', function (): void {
@@ -112,6 +130,14 @@ dataset('required', [
     'indices updateAliases' => [fn (Client $c) => $c->indices()->updateAliases([]), 'body'],
     'indices putIndexTemplate' => [fn (Client $c) => $c->indices()->putIndexTemplate(['name' => 't']), 'body'],
     'indices deleteIndexTemplate' => [fn (Client $c) => $c->indices()->deleteIndexTemplate([]), 'name'],
+    'indices createDataStream' => [fn (Client $c) => $c->indices()->createDataStream([]), 'name'],
+    'indices deleteDataStream' => [fn (Client $c) => $c->indices()->deleteDataStream([]), 'name'],
+    'indices close' => [fn (Client $c) => $c->indices()->close([]), 'index'],
+    'indices open' => [fn (Client $c) => $c->indices()->open([]), 'index'],
+    'indices rollover' => [fn (Client $c) => $c->indices()->rollover([]), 'alias'],
+    'ilm putLifecycle' => [fn (Client $c) => $c->ilm()->putLifecycle(['policy' => 'hot']), 'body'],
+    'ilm deleteLifecycle' => [fn (Client $c) => $c->ilm()->deleteLifecycle([]), 'policy'],
+    'ilm explainLifecycle' => [fn (Client $c) => $c->ilm()->explainLifecycle([]), 'index'],
     'tasks get' => [fn (Client $c) => $c->tasks()->get([]), 'task_id'],
     'ingest putPipeline' => [fn (Client $c) => $c->ingest()->putPipeline(['id' => 'p']), 'body'],
     'ingest deletePipeline' => [fn (Client $c) => $c->ingest()->deletePipeline([]), 'id'],

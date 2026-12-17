@@ -515,4 +515,178 @@ final readonly class Indices extends Namespaced
     {
         return async($this->existsIndexTemplate(...), $params);
     }
+
+    /**
+     * Create a data stream (`PUT /_data_stream/{name}`).
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws MissingParameterException when name is missing
+     */
+    public function createDataStream(array $params): Response
+    {
+        Endpoint::required($params, 'name');
+
+        return $this->client->request(
+            HttpMethod::Put,
+            Endpoint::path('_data_stream', $params['name']),
+            Endpoint::query($params, [
+                'timeout', 'master_timeout',
+            ]),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function createDataStreamAsync(array $params): Future
+    {
+        return async($this->createDataStream(...), $params);
+    }
+
+    /**
+     * Get data streams (`GET /_data_stream/{name}`), all without a name.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    public function getDataStream(array $params = []): Response
+    {
+        return $this->client->request(
+            HttpMethod::Get,
+            Endpoint::path('_data_stream', $params['name'] ?? null),
+            Endpoint::query($params, [
+                'expand_wildcards', 'include_defaults', 'master_timeout', 'verbose',
+            ]),
+            readOnly: true,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function getDataStreamAsync(array $params = []): Future
+    {
+        return async($this->getDataStream(...), $params);
+    }
+
+    /**
+     * Delete data streams (`DELETE /_data_stream/{name}`).
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws MissingParameterException when name is missing
+     */
+    public function deleteDataStream(array $params): Response
+    {
+        Endpoint::required($params, 'name');
+
+        return $this->client->request(
+            HttpMethod::Delete,
+            Endpoint::path('_data_stream', $params['name']),
+            Endpoint::query($params, [
+                'expand_wildcards', 'master_timeout',
+            ]),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function deleteDataStreamAsync(array $params): Future
+    {
+        return async($this->deleteDataStream(...), $params);
+    }
+
+    /**
+     * Close indices (`POST /{index}/_close`).
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws MissingParameterException when index is missing
+     */
+    public function close(array $params): Response
+    {
+        Endpoint::required($params, 'index');
+
+        return $this->client->request(
+            HttpMethod::Post,
+            Endpoint::path($params['index'], '_close'),
+            Endpoint::query($params, [
+                'timeout', 'master_timeout', 'ignore_unavailable', 'allow_no_indices', 'expand_wildcards',
+                'wait_for_active_shards',
+            ]),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function closeAsync(array $params): Future
+    {
+        return async($this->close(...), $params);
+    }
+
+    /**
+     * Open closed indices (`POST /{index}/_open`).
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws MissingParameterException when index is missing
+     */
+    public function open(array $params): Response
+    {
+        Endpoint::required($params, 'index');
+
+        return $this->client->request(
+            HttpMethod::Post,
+            Endpoint::path($params['index'], '_open'),
+            Endpoint::query($params, [
+                'timeout', 'master_timeout', 'ignore_unavailable', 'allow_no_indices', 'expand_wildcards',
+                'wait_for_active_shards',
+            ]),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function openAsync(array $params): Future
+    {
+        return async($this->open(...), $params);
+    }
+
+    /**
+     * Roll a data stream or alias over to a new index (`POST /{alias}/_rollover/{new_index}`).
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws MissingParameterException when alias is missing
+     */
+    public function rollover(array $params): Response
+    {
+        Endpoint::required($params, 'alias');
+
+        return $this->client->request(
+            HttpMethod::Post,
+            Endpoint::path($params['alias'], '_rollover', $params['new_index'] ?? null),
+            Endpoint::query($params, [
+                'timeout', 'dry_run', 'master_timeout', 'wait_for_active_shards', 'lazy',
+            ]),
+            $params['body'] ?? null,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return Future<Response>
+     */
+    public function rolloverAsync(array $params): Future
+    {
+        return async($this->rollover(...), $params);
+    }
 }

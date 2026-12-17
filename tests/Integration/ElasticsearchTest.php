@@ -167,6 +167,67 @@ it('manages indices, aliases and index templates', function (): void {
     }
 })->group('integration');
 
+it('closes and reopens an index', function (): void {
+    $this->client->indices()->create(['index' => $this->index, 'body' => ['settings' => ['number_of_replicas' => 0]]]);
+
+    expect($this->client->indices()->close(['index' => $this->index, 'wait_for_active_shards' => 1])['acknowledged'])->toBeTrue()
+        ->and($this->client->indices()->getSettings(['index' => $this->index, 'name' => 'index.verified_before_close'])[$this->index]['settings']['index']['verified_before_close'])->toBe('true')
+        ->and($this->client->indices()->open(['index' => $this->index, 'wait_for_active_shards' => 1])['acknowledged'])->toBeTrue()
+        ->and($this->client->count(['index' => $this->index])['count'])->toBe(0);
+})->group('integration');
+
+it('manages ILM policies, data streams and rollover', function (): void {
+    $policy = $this->index.'-policy';
+    $template = $this->index.'-tpl';
+    $stream = $this->index.'-ds';
+
+    try {
+        $this->client->ilm()->putLifecycle(['policy' => $policy, 'body' => ['policy' => ['phases' => [
+            'hot' => ['actions' => ['rollover' => ['max_primary_shard_size' => '1gb']]],
+            'delete' => ['min_age' => '30d', 'actions' => ['delete' => (object) []]],
+        ]]]]);
+        $this->client->indices()->putIndexTemplate(['name' => $template, 'body' => [
+            'index_patterns' => [$stream.'*'],
+            'data_stream' => (object) [],
+            'priority' => 500,
+            'template' => ['settings' => ['number_of_replicas' => 0, 'index.lifecycle.name' => $policy]],
+        ]]);
+
+        expect($this->client->ilm()->getLifecycle(['policy' => $policy])[$policy]['policy']['phases'])->toHaveKeys(['hot', 'delete'])
+            ->and($this->client->ilm()->getLifecycle()->asArray())->toHaveKey($policy)
+            ->and($this->client->indices()->createDataStream(['name' => $stream])['acknowledged'])->toBeTrue();
+
+        $this->client->index(['index' => $stream, 'op_type' => 'create', 'refresh' => true, 'body' => ['@timestamp' => '2026-12-17T12:00:00Z', 'n' => 1]]);
+        $streams = $this->client->indices()->getDataStream(['name' => $stream])['data_streams'];
+        $rollover = $this->client->indices()->rollover(['alias' => $stream]);
+        $explain = $this->client->ilm()->explainLifecycle(['index' => $stream])['indices'];
+
+        expect($streams)->toHaveCount(1)
+            ->and($streams[0]['name'])->toBe($stream)
+            ->and($streams[0]['generation'])->toBe(1)
+            ->and($rollover['rolled_over'])->toBeTrue()
+            ->and($rollover['new_index'])->toEndWith('-000002')
+            ->and($this->client->indices()->getDataStream(['name' => $stream])['data_streams'][0]['generation'])->toBe(2)
+            ->and($explain)->toHaveCount(2)
+            ->and(array_column($explain, 'policy'))->toBe([$policy, $policy])
+            ->and($this->client->indices()->deleteDataStream(['name' => $stream])['acknowledged'])->toBeTrue()
+            ->and($this->client->indices()->getDataStream(['name' => $stream.'*'])['data_streams'])->toBe([])
+            ->and($this->client->indices()->deleteIndexTemplate(['name' => $template])['acknowledged'])->toBeTrue()
+            ->and($this->client->ilm()->deleteLifecycle(['policy' => $policy])['acknowledged'])->toBeTrue();
+    } finally {
+        foreach (['/_data_stream/'.$stream, '/_index_template/'.$template, '/_ilm/policy/'.$policy] as $path) {
+            try {
+                $this->client->request(HttpMethod::Delete, $path);
+            } catch (ClientResponseException) {
+                // Already gone.
+            }
+        }
+    }
+
+    expect(fn () => $this->client->ilm()->getLifecycle(['policy' => $policy]))
+        ->toThrow(ClientResponseException::class);
+})->group('integration');
+
 it('manages ingest pipelines and enrich policies', function (): void {
     $pipeline = $this->index.'-pipe';
     $this->client->ingest()->putPipeline(['id' => $pipeline, 'body' => ['processors' => [['set' => ['field' => 'seen', 'value' => true]]]]]);

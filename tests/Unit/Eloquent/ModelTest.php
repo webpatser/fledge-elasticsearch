@@ -245,6 +245,16 @@ it('destroys models by id', function (): void {
         ->and(collect($transport->requests)->pluck('path')->slice(1)->values()->all())->toBe(['/app_events/_delete_by_query', '/app_events/_delete_by_query']);
 });
 
+it('forwards proceedOnConflicts() to the delete by query', function (): void {
+    $transport = esModels()->push(Response::json(['deleted' => 3, 'version_conflicts' => 1]));
+
+    $deleted = Event::where('type', 'x')->proceedOnConflicts()->delete();
+
+    expect($deleted)->toBe(3)
+        ->and($transport->last()->path)->toBe('/app_events/_delete_by_query')
+        ->and($transport->last()->query)->toBe(['conflicts' => 'proceed', 'refresh' => 'true']);
+});
+
 it('hydrates rawSearch hits and passes rawDsl through', function (): void {
     $transport = esModels()->push(
         esHits([esHit('a', ['type' => 'x', 'count' => '4'])]),

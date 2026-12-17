@@ -10,6 +10,7 @@ use Fledge\Elasticsearch\Client\Exceptions\MissingParameterException;
 use Fledge\Elasticsearch\Client\HttpMethod;
 use Fledge\Elasticsearch\Client\Namespaces\Cluster;
 use Fledge\Elasticsearch\Client\Namespaces\Enrich;
+use Fledge\Elasticsearch\Client\Namespaces\Ilm;
 use Fledge\Elasticsearch\Client\Namespaces\Indices;
 use Fledge\Elasticsearch\Client\Namespaces\Ingest;
 use Fledge\Elasticsearch\Client\Namespaces\Tasks;
@@ -48,6 +49,11 @@ trait HasEndpoints
     public function cluster(): Cluster
     {
         return new Cluster($this);
+    }
+
+    public function ilm(): Ilm
+    {
+        return new Ilm($this);
     }
 
     /**
