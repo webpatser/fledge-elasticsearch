@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.1 - Unreleased
+## v0.1.1 - 2026-12-17
 
 ### Added
 
@@ -16,3 +16,7 @@
 ### Tests
 
 - Regression canary for the POST-after-idle pool deadlock, in a child process with a hard 15 s timeout.
+
+## v0.1.0 - 2026-12-17
+
+- Initial release.
