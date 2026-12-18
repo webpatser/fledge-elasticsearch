@@ -29,6 +29,9 @@ use Symfony\Component\HttpFoundation\Response as HttpResponse;
  * action. Queued responses still come first; the responder answers only once
  * the queue is empty, until respondUsing(null) removes it.
  *
+ * A per-request timeout (Client::withTimeout()) is accepted and not applied;
+ * lastTimeout() or sent() (Request::$timeout) shows which one a request carried.
+ *
  * @phpstan-type RecordedRequest array{method: string, path: string, index: string, query: array<string, mixed>, body: array<string, mixed>}
  * @phpstan-type ResponderRequest array{method: string, path: string, index: string, query: array<string, mixed>, body: array<string, mixed>, lines: list<mixed>}
  */
@@ -361,6 +364,14 @@ final class FakeTransport implements Transport
     public function lastRequest(): array
     {
         return $this->last();
+    }
+
+    /**
+     * The per-request timeout of the last request, or null when it used the configured one.
+     */
+    public function lastTimeout(): ?float
+    {
+        return $this->sent[array_key_last($this->sent) ?? throw new \RuntimeException('No Elasticsearch request was made.')]->timeout;
     }
 
     /**

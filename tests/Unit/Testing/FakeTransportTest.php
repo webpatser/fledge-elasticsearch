@@ -289,3 +289,26 @@ it('install swaps the client of resolved and future elasticsearch connections', 
         ->and(Illuminate\Support\Facades\DB::connection('es_other')->getClient())->toBe($fake->client)
         ->and(app(Client::class))->toBe($fake->client);
 });
+
+it('records the per-request timeout without sending it as a query param', function (): void {
+    $this->client->withTimeout(3)->search(['index' => 'news', 'timeout' => '2s']);
+    $this->client->withTimeout(120)->bulkAsync(['index' => 'news', 'body' => [['index' => []], ['a' => 1]]])->await();
+    $this->client->withTimeout(60)->msearch(['body' => [['index' => 'news'], ['size' => 1]]]);
+    $this->client->withTimeout(90)->indices()->refresh(['index' => 'news']);
+
+    expect($this->fake->lastTimeout())->toBe(90.0);
+
+    $this->client->search(['index' => 'news']);
+
+    $sent = $this->fake->sent();
+
+    expect(array_map(fn (Request $request): ?float => $request->timeout, $sent))->toBe([3.0, 120.0, 60.0, 90.0, null])
+        ->and($sent[0]->query)->toBe(['timeout' => '2s'])
+        ->and($sent[1]->query)->toBe([])
+        ->and($this->fake->lastTimeout())->toBeNull()
+        ->and($this->client->timeout)->toBeNull();
+});
+
+it('rejects a negative or non-finite per-request timeout', function (float $seconds): void {
+    $this->client->withTimeout($seconds);
+})->with([-1.0, NAN, INF])->throws(InvalidArgumentException::class);

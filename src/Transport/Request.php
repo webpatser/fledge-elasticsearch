@@ -13,6 +13,9 @@ use Fledge\Elasticsearch\Client\HttpMethod;
  * `readOnly` marks a POST that only reads (search, msearch, count, mget, ...),
  * so a transport may resend it after it possibly reached the server. Left
  * null it is derived from the path's endpoint (READ_ONLY_ENDPOINTS).
+ *
+ * `timeout` is a client-side option, never sent to Elasticsearch: the
+ * transport's whole-request limit for this one request.
  */
 final readonly class Request
 {
@@ -35,6 +38,8 @@ final readonly class Request
      * @param  array<non-empty-string, string>  $headers
      * @param  string|null  $sink  File to stream the response body into.
      * @param  bool|null  $readOnly  Explicit read-only marker; null derives it from the path.
+     * @param  float|null  $timeout  Seconds for this request (0 for no limit), overriding the transport's
+     *                               configured timeout up or down; null uses the configured one.
      */
     public function __construct(
         public HttpMethod $method,
@@ -44,7 +49,12 @@ final readonly class Request
         public array $headers = [],
         public ?string $sink = null,
         ?bool $readOnly = null,
+        public ?float $timeout = null,
     ) {
+        if ($timeout !== null && (! is_finite($timeout) || $timeout < 0)) {
+            throw new \InvalidArgumentException('A request timeout must be a finite number of seconds, 0 or more');
+        }
+
         $this->readOnly = $readOnly ?? self::readsOnly($path);
     }
 

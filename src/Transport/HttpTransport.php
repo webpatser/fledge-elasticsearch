@@ -51,6 +51,15 @@ use Fledge\Elasticsearch\Client\Response;
  * (connect or TLS failure, still queued for a socket); once it may have
  * reached the server, the failure is thrown at once so a write never runs
  * twice. HTTP error statuses are returned as responses, never retried here.
+ *
+ * The configured $timeout bounds every request; a Request with its own
+ * timeout (Client::withTimeout()) uses that instead, longer or shorter. It is
+ * one deadline for the whole send, retries included: each attempt gets the
+ * time left as transfer and inactivity timeout and as the cancellation of the
+ * response read, and once the deadline passes the request fails without
+ * further retries. An expired request closes its socket and frees the pool
+ * slot rather than leaving it busy until the server answers; expiring while
+ * still queued for a socket does not mark the node dead.
  */
 final class HttpTransport implements Transport
 {
@@ -59,7 +68,7 @@ final class HttpTransport implements Transport
     private ?HttpClient $client = null;
 
     /**
-     * @param  float  $timeout  Seconds for the whole request, 0 for no limit.
+     * @param  float  $timeout  Seconds for the whole request, 0 for no limit; a Request's own timeout overrides it.
      * @param  float  $connectTimeout  Seconds for TCP connect and TLS handshake.
      * @param  int  $connectionsPerHost  Keep-alive sockets per node.
      * @param  bool|string  $sslVerification  True to verify, false to skip, or a CA bundle file or directory.
@@ -85,24 +94,35 @@ final class HttpTransport implements Transport
     public function send(Request $request): Response
     {
         $failure = null;
+        $timeout = $this->timeoutFor($request);
+        $deadline = $timeout > 0 ? self::now() + $timeout : null;
 
         for ($attempt = 0; $attempt <= $this->retries; $attempt++) {
+            $remaining = $deadline === null ? 0.0 : $deadline - self::now();
+
+            if ($deadline !== null && $remaining <= 0) {
+                break;
+            }
+
             try {
                 $node = $this->pool->nextNode();
             } catch (NoNodeAvailableException $e) {
                 throw $failure === null ? $e : new NoNodeAvailableException($e->getMessage(), 0, $failure);
             }
 
-            $async = $this->toAsyncRequest($node, $request);
+            $async = $this->toAsyncRequest($node, $request, $remaining);
             $tracker = new SendTracker;
             $async->addEventListener($tracker);
 
             try {
-                return $this->attempt($async, $request);
+                return $this->attempt($async, $request, $remaining);
             } catch (HttpException|StreamException|CancelledException $e) {
-                // A read that timed out after it reached the node says the
-                // query was slow, not that the node is down: keep it alive.
-                if (! ($tracker->sent && $request->reads() && self::isTimeout($e))) {
+                $expired = $deadline !== null && self::isTimeout($e) && self::now() >= $deadline;
+
+                // Our own deadline while still queued for a socket says
+                // nothing about the node, and a read that timed out after it
+                // reached the node says the query was slow: keep both alive.
+                if (! (($expired && ! $tracker->sent) || ($tracker->sent && $request->reads() && self::isTimeout($e)))) {
                     $this->pool->markDead($node);
                 }
 
@@ -112,13 +132,18 @@ final class HttpTransport implements Transport
                     $e,
                 );
 
-                if ($tracker->sent && ! $request->idempotent()) {
+                if ($expired || ($tracker->sent && ! $request->idempotent())) {
                     throw $failure;
                 }
             }
         }
 
         throw $failure ?? new TransportException('The request was not attempted');
+    }
+
+    private static function now(): float
+    {
+        return hrtime(true) / 1e9;
     }
 
     private static function isTimeout(\Throwable $e): bool
@@ -143,9 +168,12 @@ final class HttpTransport implements Transport
             ->build();
     }
 
-    private function attempt(AsyncRequest $async, Request $request): Response
+    /**
+     * @param  float  $timeout  Seconds left of the request's deadline, 0 for no limit.
+     */
+    private function attempt(AsyncRequest $async, Request $request, float $timeout): Response
     {
-        $cancellation = $this->timeout > 0 ? new TimeoutCancellation($this->timeout) : null;
+        $cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
 
         $response = $this->client()->request($async, $cancellation);
 
@@ -154,15 +182,23 @@ final class HttpTransport implements Transport
             : $this->sunk($response, $request->sink, $cancellation);
     }
 
-    private function toAsyncRequest(Node $node, Request $request): AsyncRequest
+    /**
+     * The request's own timeout when it has one, else the configured one.
+     */
+    public function timeoutFor(Request $request): float
+    {
+        return $request->timeout ?? $this->timeout;
+    }
+
+    private function toAsyncRequest(Node $node, Request $request, float $timeout): AsyncRequest
     {
         $async = new AsyncRequest($node->url($request->target()), $request->method->value);
         $async->setAttribute(FollowRedirects::ATTRIBUTE, false);
         $async->setProtocolVersions(['1.1']);
         $async->setTcpConnectTimeout($this->connectTimeout);
         $async->setTlsHandshakeTimeout($this->connectTimeout);
-        $async->setTransferTimeout($this->timeout);
-        $async->setInactivityTimeout($this->timeout);
+        $async->setTransferTimeout($timeout);
+        $async->setInactivityTimeout($timeout);
         $async->setBodySizeLimit(PHP_INT_MAX);
         $async->setHeader('User-Agent', self::USER_AGENT);
 

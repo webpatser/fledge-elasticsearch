@@ -31,6 +31,10 @@ use function Fledge\Async\Future\await;
  *
  * Every endpoint has an `*Async()` twin returning a Future<Response>; start
  * several and await them, or hand closures to concurrently().
+ *
+ * withTimeout() gives a client for the same transport (and connection pool)
+ * whose requests use their own timeout instead of the configured one:
+ * `$client->withTimeout(3)->searchAsync(...)`, `$client->withTimeout(120)->bulk(...)`.
  */
 final class Client
 {
@@ -45,7 +49,31 @@ final class Client
      */
     public const int JSON_FLAGS = JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE;
 
-    public function __construct(public readonly Transport $transport) {}
+    /**
+     * @param  float|null  $timeout  Seconds per request for this client (0 for no limit); null uses the transport's.
+     */
+    public function __construct(
+        public readonly Transport $transport,
+        public readonly ?float $timeout = null,
+    ) {
+        if ($timeout !== null && (! is_finite($timeout) || $timeout < 0)) {
+            throw new \InvalidArgumentException('A request timeout must be a finite number of seconds, 0 or more');
+        }
+    }
+
+    /**
+     * This client with its own per-request timeout, on the same transport and
+     * connection pool: every request it sends (sync, *Async(), namespaces,
+     * msearch, bulk, the bulk window) is cut off and its socket closed after
+     * $seconds, whether that is shorter or longer than the configured timeout.
+     * 0 means no limit, null restores the configured timeout. The timeout is
+     * a client option and is never sent to Elasticsearch; to bound the work
+     * on the server too, pass the endpoint's own `timeout` param as well.
+     */
+    public function withTimeout(?float $seconds): self
+    {
+        return new self($this->transport, $seconds);
+    }
 
     /**
      * A client from a pdphilip-shaped connection config (`hosts`, `auth_type`,
@@ -123,6 +151,7 @@ final class Client
             $headers,
             $sink,
             $readOnly,
+            $this->timeout,
         ));
 
         if ($method !== HttpMethod::Head && $response->statusCode >= 400) {

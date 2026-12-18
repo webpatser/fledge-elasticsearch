@@ -8,6 +8,8 @@ use Fledge\Elasticsearch\Client\HttpMethod;
 use Fledge\Elasticsearch\Tests\Support\FixtureServer;
 use Fledge\Elasticsearch\Transport\Ndjson;
 
+use function Fledge\Async\delay;
+
 // Real sockets against tests/Fixtures/keep-alive-http-server.php (no Elasticsearch needed).
 
 beforeEach(function (): void {
@@ -142,7 +144,7 @@ it('never resends a write that may have reached the server', function (): void {
     expect($dead)->toHaveCount(1);
 });
 
-it('resends a read-only POST search after a timeout without marking nodes dead', function (): void {
+it('keeps nodes alive when a read-only POST search times out', function (): void {
     $client = Client::builder()
         ->hosts([$this->server->host(), $this->server->host()])
         ->retries(1)
@@ -188,4 +190,86 @@ it('decodes a 50 MB response without holding the raw body next to the array', fu
 
     expect($count)->toBe(50)
         ->and($peak)->toBeLessThan((int) (2.2 * 50_000_000));
+});
+
+it('cuts a request off at its own shorter timeout and frees its pooled connection', function (): void {
+    $client = Client::builder()->hosts([$this->server->host()])->retries(0)->connectionsPerHost(1)->timeout(30)->build();
+
+    $started = microtime(true);
+
+    expect(fn () => $client->withTimeout(0.2)->search(['index' => 'delay-3000', 'body' => ['size' => 1]]))
+        ->toThrow(TransportException::class);
+
+    $failedAfter = microtime(true) - $started;
+    $next = $client->search(['index' => 'quick']);
+    $elapsed = microtime(true) - $started;
+
+    // With one socket per host the next request would queue behind the
+    // delayed one (3 s) if the expired request still held its connection.
+    expect($failedAfter)->toBeLessThan(1.0)
+        ->and($elapsed)->toBeLessThan(1.5)
+        ->and($next['path'])->toBe('/quick/_search');
+});
+
+it('cuts an async request off at its own timeout', function (): void {
+    $client = Client::builder()->hosts([$this->server->host()])->retries(0)->timeout(30)->build();
+
+    expect(fn () => $client->withTimeout(0.2)->bulkAsync(['index' => 'delay-3000', 'body' => [['index' => []], ['a' => 1]]])->await())
+        ->toThrow(TransportException::class, 'POST /delay-3000/_bulk');
+});
+
+it('lets a request run past the configured timeout with a longer one of its own', function (): void {
+    $client = Client::builder()->hosts([$this->server->host()])->retries(0)->timeout(0.2)->build();
+
+    expect(fn () => $client->search(['index' => 'delay-500']))->toThrow(TransportException::class);
+
+    $response = $client->withTimeout(5)->msearch(['index' => 'delay-500', 'body' => [[], ['size' => 1]]]);
+
+    expect($response['path'])->toBe('/delay-500/_msearch')
+        ->and($client->withTimeout(5)->withTimeout(null)->timeout)->toBeNull();
+});
+
+it('spends one deadline across retries of a read', function (): void {
+    $client = Client::builder()
+        ->hosts([$this->server->host(), $this->server->host()])
+        ->retries(3)
+        ->timeout(30)
+        ->build();
+
+    $started = microtime(true);
+
+    expect(fn () => $client->withTimeout(0.3)->search(['index' => 'delay-3000', 'body' => ['size' => 1]]))
+        ->toThrow(TransportException::class);
+
+    expect(microtime(true) - $started)->toBeLessThan(0.8);
+});
+
+it('keeps the node alive when a request times out while queued for a connection', function (): void {
+    $client = Client::builder()->hosts([$this->server->host()])->retries(0)->connectionsPerHost(1)->timeout(30)->build();
+
+    $slow = $client->searchAsync(['index' => 'delay-1000']);
+    delay(0.1); // let the slow request take the only socket
+
+    try {
+        expect(fn () => $client->withTimeout(0.2)->search(['index' => 'quick']))->toThrow(TransportException::class)
+            ->and($client->transport->pool->nodes()[0]->alive)->toBeTrue();
+    } finally {
+        expect($slow->await()['path'])->toBe('/delay-1000/_search');
+    }
+});
+
+it('applies the per-request timeout to every bulk of a window', function (): void {
+    $client = Client::builder()->hosts([$this->server->host()])->retries(0)->timeout(0.2)->build();
+
+    $window = $client->withTimeout(5)->bulkWindow(inFlight: 2);
+    $window->send(['index' => 'delay-500', 'body' => [['index' => []], ['a' => 1]]]);
+    $window->send(['index' => 'delay-500', 'body' => [['index' => []], ['a' => 2]]]);
+
+    expect(array_map(fn ($response) => $response['path'], $window->flush()))
+        ->toBe(['/delay-500/_bulk', '/delay-500/_bulk']);
+
+    $short = $client->withTimeout(0.2)->bulkWindow(inFlight: 1);
+    $short->send(['index' => 'delay-3000', 'body' => [['index' => []], ['a' => 3]]]);
+
+    expect(fn () => $short->flush())->toThrow(TransportException::class);
 });

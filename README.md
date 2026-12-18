@@ -93,7 +93,7 @@ $client->request(HttpMethod::Get, '/_cat/indices', ['format' => 'json']);
 
 A 4xx throws `ClientResponseException`, a 5xx `ServerResponseException`; the code is the HTTP status. A 200 with `timed_out: true` is returned as is. Bulk and msearch bodies are streamed as NDJSON; `Ndjson::fromFile()` sends a bulk file without loading it.
 
-Network failures mark the node dead and retry on the next one; when every node is dead the one due soonest is still tried, so a single-node setup never blacks out. A read that times out is retried without marking its node dead. GET, HEAD, DELETE and read-only POSTs (search, msearch, count, mget, ...) may be retried after they reached the server; writes are only retried when they never left the client, so a bulk or index request never runs twice.
+Network failures mark the node dead and retry on the next one; when every node is dead the one due soonest is still tried, so a single-node setup never blacks out. The timeout is one deadline for the whole call, retries included: each retry gets only the time left, and once it passes the call fails without further retries. A read that times out does not mark its node dead, nor does a request whose deadline passed while it waited for a free socket. GET, HEAD, DELETE and read-only POSTs (search, msearch, count, mget, ...) may be retried after they reached the server; writes are only retried when they never left the client, so a bulk or index request never runs twice.
 
 Keep-alive and POST: a POST (bulk, update, `*_by_query`, an index without id, and also search, msearch and count with a body) is never sent on a keep-alive connection that sat idle for more than 2 seconds; it opens a fresh connection instead. Elasticsearch sends no `Keep-Alive` timeout, so after that grace the client cannot tell whether the server or a load balancer has closed the socket, and a request that dies on a stale socket may already have run, so a write could not be retried safely. This is fledge-fiber's HTTP client rule and deliberate: under a steady write load the connections stay warm, after a pause the first write costs one TCP (and TLS) handshake. GET, HEAD, PUT and DELETE reuse idle connections.
 
@@ -119,6 +119,18 @@ foreach ($batches as $lines) {
 
 $responses = $window->flush();
 ```
+
+### Timeouts
+
+`options.timeout` bounds every request. `withTimeout()` gives a client on the same transport and connection pool whose requests use their own timeout instead, shorter or longer than the configured one:
+
+```php
+$hits = $client->withTimeout(3)->searchAsync(['index' => 'docs', 'body' => $query]);
+$client->withTimeout(120)->bulk(['index' => 'docs', 'body' => $lines]);
+$client->withTimeout(60)->bulkWindow(inFlight: 4);   // every bulk of the window gets 60 s
+```
+
+It covers sync calls, `*Async()` twins, namespaces (`->indices()`, `->tasks()`, ...), msearch and the bulk window. Follow-ups started from the derived client inherit its timeout: the polls of `AsyncSearchHandle::wait()`, `EsqlAsyncQuery::wait()` and `PendingTask` (`wait()`, `status()`, `cancel()`, including `reindexTask()`). Like the configured timeout it is one deadline per call, shared by its retries. When it expires the request fails with a `TransportException` and its socket is closed, so the pool slot is free for the next request instead of staying busy until Elasticsearch answers. `0` means no limit, `withTimeout(null)` restores the configured timeout. It is a client option, never sent to Elasticsearch: the endpoint's own `timeout` param (`'timeout' => '2s'`) still bounds the work on the server. A timed-out write is not resent (see retries above), and the server may still finish it.
 
 ## Models
 
@@ -401,6 +413,7 @@ $fake->timesOut();
 
 $fake->lastRequest();   // method, path, index, query, body
 $fake->lastBody();      // the decoded JSON body
+$fake->lastTimeout();   // the withTimeout() seconds of the last request, null for the configured timeout
 ```
 
 To answer from the request itself, give the fake a responder. It runs once the queue is empty (queued responses still win) until `respondUsing(null)`, and gets the recorded request with an NDJSON body decoded under `lines`, plus the raw `Request`. Return a body array for a 200, or a `Response` for any other status:

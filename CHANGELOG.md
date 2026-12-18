@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Per-request timeouts: `Client::withTimeout(?float $seconds)` returns a client on the same transport and pool whose requests (sync, `*Async()`, namespaces, msearch, bulk, the bulk window) use that timeout instead of `options.timeout`, shorter or longer. An expired request closes its socket and frees the pool slot. `0` means no limit, `null` the configured timeout. Never sent to Elasticsearch as a query param.
+- `Request::$timeout` and `HttpTransport::timeoutFor()`, so a custom transport can honour the per-request timeout.
+- `FakeTransport::lastTimeout()` to assert the timeout a request carried.
+
+### Changed
+
+- The request timeout (configured or per request) is now one deadline across all retry attempts: each retry gets the time left, and an expired deadline fails at once without further retries. A read that timed out was previously resent with a fresh full timeout.
+- A request whose deadline passes while it waits for a pooled connection no longer marks its node dead.
+
 ## v0.2.0 - 2026-12-17
 
 ### Added
